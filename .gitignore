@@ -1,0 +1,3 @@
+# Rendered frames are rebuilt by tools/render.py
+films/*/frames/
+__pycache__/
