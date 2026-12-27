@@ -187,7 +187,7 @@ def bezier(points, n=60):
 _cloth = None
 
 
-def limb_cloth(kind, P, up=(0, 0, 1), wide=1.0, tuck=0):
+def limb_cloth(kind, P, up=(0, 0, 1), wide=1.0, tuck=0, knee=0):
     """The simulated sleeve or trouser leg laid along the polyline P."""
     global _cloth
     if _cloth is None:
@@ -195,10 +195,13 @@ def limb_cloth(kind, P, up=(0, 0, 1), wide=1.0, tuck=0):
     v, f, r = (_cloth[f"{kind}_{k}"] for k in "vfr")
     v = v.copy()
     if kind == "sleeve":
-        v[:, :2] *= (.70 + .30 * ramp(v[:, 2], .02, .22))[:, None]                # the cuff is drawn in over the glove
+        v[:, :2] *= (.60 + .40 * ramp(v[:, 2], .02, .26))[:, None]                # the cuff is drawn in over the glove
+    if knee:                                                                   # a bent knee: the tube closes in a dome
+        u = np.clip(v[:, 2] / .13, 0, 1)
+        v[:, :2] *= (1.12 * np.sqrt(np.maximum(1 - (1 - u) ** 2, 0)) + .28 * 0)[:, None]
     if tuck:                                                                   # the armhole narrows into the jacket
         v[:, :2] *= (1 - .42 * ramp(v[:, 2], .84, 1.0))[:, None]
-    if kind == "leg":
+    if kind == "leg" and not knee:
         v[:, :2] *= (.72 + .28 * ramp(v[:, 2], .02, .20))[:, None]                 # drawn in around the boot
     P = np.asarray(P, float); T, S, N = frames_along(P, up)
     d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); d /= d[-1]

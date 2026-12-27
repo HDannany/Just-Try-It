@@ -224,7 +224,7 @@ def leather():
     return m.m
 
 
-def shell(name="shell", col=(.0035, .0042, .006), size=.10):
+def shell(name="shell", col=(.0030, .0036, .005), size=.045):
     """Tough woven jacket and trouser cloth."""
     m = Mat(name)
     weave = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / size, "rest"), box=0)
@@ -233,7 +233,7 @@ def shell(name="shell", col=(.0035, .0042, .006), size=.10):
     dust = m.noise(m.coord(1.0, "rest"), 9, 6, .65)
     rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 160, 3, .7), m.math("MULTIPLY", dust, .9)), 1.17, 1.24)
     m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), m.mix(m.step(dust, .4, .75), col, tuple(c * 1.9 + .003 for c in col)), (.8, .83, .87)),
-          Roughness=.72, Normal=m.bump(weave, .0005, .8, m.bump(crease.outputs[0], .0035, .45)), Specular_IOR_Level=.35, Sheen_Weight=.02)
+          Roughness=.72, Normal=m.bump(weave, .0003, .5, m.bump(crease.outputs[0], .0025, .22)), Specular_IOR_Level=.14, Sheen_Weight=.02)
     return m.m
 
 
@@ -274,6 +274,7 @@ def boot_mat():
     toe = m.math("MULTIPLY", m.step(y, .243, .246), m.step(z, .066, .070, 1, 0))
     rubber = m.math("MAXIMUM", rubber, toe)
     panel = m.step(m.math("ADD", m.math("MULTIPLY", y, 1.0), m.math("MULTIPLY", z, .9)), .235, .238)
+    panel = m.math("MULTIPLY", panel, m.step(z, .185, .190, 1, 0))
     seam = m.math("MULTIPLY", panel, m.math("SUBTRACT", 1.0, panel))
     up = m.mix(panel, (.013, .014, .017), (.55, .115, .012))
     col = m.mix(rubber, up, (.016, .016, .017))
@@ -295,7 +296,7 @@ def lens_mat():
 def materials():
     MATS.clear()
     for c, rgb in JACKET.items():
-        MATS[c] = shell(c, rgb, .08)
+        MATS[c] = shell(c, rgb, .045)
         MATS["helmet_" + c] = plain("helmet_" + c, dict(red=(.70, .70, .68), blue=(.60, .13, .02), mustard=(.03, .03, .035))[c], .32, 0, .0002, 30)
     MATS.update(lens=lens_mat(), scarf=plain("scarf", (.030, .040, .060), .9, 0, .0010, 700))
     MATS.update(glove=leather(), cloth=shell(), rope=rope_mat(), boot=boot_mat(),
@@ -333,6 +334,10 @@ def me(p):
             knee, hip = np.array(p["knees"][s]), np.array(p["hips"][s])
             fwd = M[:3, 1]
             shin, thigh = knee - top, hip - knee
+            if s < 0 and "lift" in p:                          # squatting: shin and thigh are too folded for one tube
+                v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, knee - (0, .03, .05)], 20), fwd, .9); put("trousers", v, f, r, "cloth", 2)
+                v, f, r = body.limb_cloth("leg", body.bezier([knee - thigh * .12, knee + thigh * .4, hip, hip + (0, -.30, -.02)], 16), (0, 0, 1), .95, knee=1); put("trousers", v, f, r, "cloth", 2)
+                continue
             v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, top + shin * .75, knee + fwd * .02, knee + thigh * .35, hip, hip + (0, -.30, .03)], 16), fwd)
             put("trousers", v, f, r, "cloth", 2)
     for s, (point, elbow, shoulder) in p["hands"].items():
@@ -590,7 +595,7 @@ def render(t, path):
             f = cam.data.lens / 36 * w
             yy, xx = np.mgrid[:h, :w]
             d = np.hypot(xx - (w / 2 + q.x / -q.z * f), yy - (h / 2 + q.y / -q.z * f)) / w
-            px[..., :3] += (.55 * np.exp(-d / .055) + .10 * np.exp(-d / .20))[..., None] * np.array([1.0, .86, .66])
+            px[..., :3] += (4.0 * np.exp(-(d / .012) ** 2) + .8 * np.exp(-d / .045) + .10 * np.exp(-d / .20))[..., None] * np.array([1.0, .86, .66])
     im.pixels.foreach_set(px.ravel())
     s.render.image_settings.file_format = "PNG"
     s.render.image_settings.color_mode, s.render.image_settings.color_depth = "RGB", "8"

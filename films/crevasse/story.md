@@ -50,6 +50,30 @@ Stand-in scene: snow surface, ladder, low sun, motion blur, OpenImageDenoise, 19
 | 32 samples, light passing into the snow | about 7 min | about 105 h | 1.3 s of film |
 | 16 samples, plain white snow, 3 bounces | 55 s | about 14 h | 9.8 s of film |
 
+Real scene, no motion blur yet, 1920x1080, 48 samples: 4 to 9 minutes for one frame. 900 frames would take about 65 to 135 h here, so the full film does not fit in one night on this machine.
+
+## Rungs
+
+Rung 1 now lies on the near snow at y = 0.55 m, and rung 11 hangs over the middle of the gap. The gap ends after rung 17, so the crossing needs two more steps after the slip than the table says. Fix the table after the pick.
+
 ## What looks fake
 
-Nothing rendered yet.
+Two reviewers who had not worked on it compared the stills with the photo.
+
+| Still | First look | Second look | Changed after the second look |
+|---|---|---|---|
+| 0.6 s | 4 | 5.5 | cloth, boot opening |
+| 5.9 s | 3.5 | 4 | bent left leg rebuilt, cloth |
+| 14.7 s | 2 | 3 | sun, cuffs, cloth |
+
+Fixed: ropes run through the fists, ladder lies in a trench instead of cutting through the lip, leg really drops through, low sun behind the team, contour lines on the cloth.
+
+Still open, worst first:
+
+1. Teammates look like dummies: same kit, stiff poses, no zips, buckles or creases
+2. The two gloves in the clasp are hard to tell apart
+3. Gloves: fingers too round, no stitching to see
+4. Snow near the camera too smooth, no grains or boot prints
+5. Snow edge over the ice looks like wax; the ice does not let light through
+6. Rock on the far mountains is blotchy
+7. Crampon and boot are simple
