@@ -125,6 +125,15 @@ class Mat:
             self.put(self.bsdf.inputs[name.replace("_", " ")], v)
         return self
 
+    def stitched(self, dist, along, thread=.0007, off=.0042, dash=.0042):
+        """A sewn seam at distance `dist` (m): returns height (0-1 around a middle) and where the thread shows."""
+        groove = self.step(dist, 0, .0016, -1.0, 0.0)
+        swell = self.step(self.math("ABSOLUTE", self.math("SUBTRACT", dist, off * .55)), 0, off * .6, .7, 0.0)
+        line = self.step(self.math("ABSOLUTE", self.math("SUBTRACT", dist, off)), thread * .5, thread * 1.2, 1.0, 0.0)
+        dashes = self.step(self.math("PINGPONG", along, dash / 2), dash * .10, dash * .18)
+        th = self.math("MULTIPLY", line, dashes)
+        return self.math("ADD", self.math("ADD", groove, swell), self.math("SUBTRACT", self.math("MULTIPLY", th, .8), self.math("MULTIPLY", line, .5))), th
+
     def haze(self, length, color):
         """Air between the camera and far things."""
         self.m.cycles.emission_sampling = "NONE"      # haze must not turn every snow triangle into a lamp
@@ -154,9 +163,11 @@ def glacier():
     col = m.image(A / "Ice003" / "Ice003_4K-JPG_Color.jpg", m.coord(1 / 2.6), True)
     deep = m.step(m.math("ADD", depth, m.math("MULTIPLY", band, 1.0)), .9, 7.5)
     blue = m.mix(deep, (.60, .74, .80), (.035, .115, .17))
-    blue = m.mix(m.step(band, .52, .72, 0, .32), blue, (.80, .87, .91))          # bubbly white ice
+    blue = m.mix(m.step(band, .48, .80, 0, .34), blue, (.66, .83, .90))          # bubbly white ice
     blue = m.mix(m.step(band, .30, .46, .40, 0), blue, (.16, .30, .36))           # clear dark layers
-    blue = m.mix(.5, blue, m.mix(1.0, blue, m.mix(.06, (1, 1, 1), col), "MULTIPLY"))
+    streak = m.noise(m.coord((1.6, 1.6, 26)), 1.2, 6, .6)                     # thin layers, one for every winter
+    blue = m.mix(m.step(streak, .50, .64, 0, .45), blue, (.70, .86, .92)); blue = m.mix(m.step(streak, .34, .46, .40, 0), blue, (.07, .20, .27))
+    blue = m.mix(.03, blue, col, "MULTIPLY")
     h = m.image(A / "snow_02" / "Displacement.jpg", p2)
     grain = m.noise(m.coord(1.0), 620, 3, .75)
     hi = m.noise(m.coord((3, 3, 11)), 1.6, 9, .62)
@@ -224,7 +235,16 @@ def leather():
     knit = m.noise(m.coord(1.0, "rest"), 900, 2)
     cloth = m.mix(m.step(worn, .45, .75), (.006, .0065, .008), (.020, .021, .025))
     rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 210, 3, .7), m.math("MULTIPLY", worn, .6)), 1.02, 1.10)
-    b = m.bump(m.mix(black, grain, knit), .0009, .8)
+    # the edge where leather meets fabric is sewn: a groove and a row of light thread on the leather side
+    rest = m.node("ShaderNodeSeparateXYZ"); m.put(rest.inputs[0], m.coord(1.0, "rest"))
+    edge = m.math("SUBTRACT", 1.0, m.math("MULTIPLY", m.math("ABSOLUTE", m.math("SUBTRACT", black, .5)), 2.0), clamp=True)
+    row = m.math("MULTIPLY", m.step(black, .04, .16), m.step(black, .20, .34, 1.0, 0.0))
+    thread = m.math("MULTIPLY", row, m.step(m.math("PINGPONG", m.math("ADD", rest.outputs[2], m.math("MULTIPLY", rest.outputs[0], .6)), .0017), .0004, .0008))
+    tan = m.mix(m.math("MULTIPLY", thread, .75), tan, (.55, .42, .22))
+    fold = m.node("ShaderNodeTexNoise", noise_type="RIDGED_MULTIFRACTAL"); m.put(fold.inputs["Vector"], m.coord((60, 60, 130), "rest"))
+    fold.inputs["Detail"].default_value = 3; fold.inputs["Distortion"].default_value = .6
+    b = m.bump(m.math("SUBTRACT", m.math("MULTIPLY", thread, .6), edge), .0014, .9, m.bump(fold.outputs[0], .0016, .35))
+    b = m.bump(m.mix(black, grain, knit), .0009, .8, b)
     m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), m.mix(black, tan, cloth), (.8, .83, .87)), Normal=b,
           Roughness=m.mix(black, m.mix(worn, (.42,) * 3, (.75,) * 3), (.85,) * 3), Specular_IOR_Level=.4)
     return m.m
@@ -238,8 +258,21 @@ def shell(name="shell", col=(.0030, .0036, .005), size=.045):
     crease.inputs["Detail"].default_value = 3; crease.inputs["Distortion"].default_value = .8
     dust = m.noise(m.coord(1.0, "rest"), 9, 6, .65)
     rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 160, 3, .7), m.math("MULTIPLY", dust, .9)), 1.17, 1.24)
-    m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), m.mix(m.step(dust, .4, .75), col, tuple(c * 1.9 + .003 for c in col)), (.8, .83, .87)),
-          Roughness=.72, Normal=m.bump(weave, .0003, .5, m.bump(crease.outputs[0], .0025, .22)), Specular_IOR_Level=.14, Sheen_Weight=.02)
+    base = m.mix(m.step(dust, .4, .75), col, tuple(c * 1.9 + .003 for c in col))
+    # panels sewn together: seams along the limb and across it, and a strap at the cuff
+    uv = m.node("ShaderNodeSeparateXYZ"); m.put(uv.inputs[0], m.coord(1.0, "rest")); u, w = uv.outputs[0], uv.outputs[1]
+    wave = m.math("ADD", w, m.math("MULTIPLY", m.math("SINE", m.math("MULTIPLY", u, 20)), .012))
+    side = m.math("PINGPONG", m.math("ADD", u, .035), .0573)
+    cross = m.math("ABSOLUTE", m.math("SUBTRACT", wave, .17))
+    h1, t1 = m.stitched(side, w); h2, t2 = m.stitched(cross, u)
+    strap = m.math("MULTIPLY", m.step(w, .0145, .016), m.step(w, .042, .0435, 1.0, 0.0))
+    patch = m.math("MULTIPLY", m.step(m.math("PINGPONG", m.math("ADD", u, .035), .1146), .0573, .0580), m.step(wave, .170, .1705))
+    base = m.mix(m.math("MULTIPLY", patch, .55), base, tuple(c * 3.2 + .004 for c in col))
+    base = m.mix(strap, base, (.014, .015, .018))
+    base = m.mix(m.math("MULTIPLY", m.math("MAXIMUM", t1, t2), .7), base, (.075, .075, .078))
+    seams = m.bump(m.math("ADD", m.math("ADD", h1, h2), m.math("MULTIPLY", strap, 2.0)), .0013, .9, m.bump(crease.outputs[0], .0025, .30))
+    m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), base, (.8, .83, .87)),
+          Roughness=.72, Normal=m.bump(weave, .0003, .5, seams), Specular_IOR_Level=.14, Sheen_Weight=.02)
     return m.m
 
 
