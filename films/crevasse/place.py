@@ -117,13 +117,17 @@ def ground(x, y):
     base = dem(x, y) * smooth(r, 14, 70)
     base = base + 0.055 * np.maximum(y - 6.0, 0) * (1 - smooth(r, 30, 90))      # gentle rise beyond the gap
     base = base + 0.42 * fbm(x * .17 + 3, y * .17, octaves=3) * smooth(np.abs(x), .4, 3.5)
-    base = base + 0.10 * np.abs(fbm(x * .8, y * .8 + 4, octaves=3)) * smooth(np.abs(x), .3, 1.3)      # hummocks
-    drift = 0.10 * scan("snow_field_aerial", 80.0, 3)(x + 25, y + 31)           # scanned wind drifts, true size
-    sast = 0.045 * ridged(x * .9 + .5 * y, y * 2.6 - .4 * x, octaves=3) * smooth(fbm(x * .3, y * .3 + 9), -.2, .35)
+    base = base + 0.05 * np.abs(fbm(x * .5, y * .5 + 4, octaves=3)) * smooth(np.abs(x), .3, 1.3)      # hummocks
+    drift = 0.05 * scan("snow_field_aerial", 80.0, 3)(x + 25, y + 31)           # scanned wind drifts, true size
+    sast = 0.030 * ridged(x * .9 + .5 * y, y * 2.6 - .4 * x, octaves=3) * smooth(fbm(x * .3, y * .3 + 9), -.2, .35)
     p = path_mask(x, y)
     fine = 0.012 * scan("snow_02", 2.0)(x, y)
     lumps = p * (0.045 * fbm(x * 4, y * 4, octaves=4) + 0.040 * np.abs(noise(x * 9, y * 9)) + .018 * np.abs(noise(x * 21, y * 21)) - 0.06)
-    return base + (drift + sast) * (1 - .8 * p) * smooth(r, .8, 3) + fine + lumps
+    crust = .012 * np.abs(fbm(x * 7, y * 7, 2.0, octaves=4)) + .010 * ridged(x * 1.6 + y, y * 5 - x, octaves=4) * smooth(noise(x * .5, y * .5, 4), -.3, .3)
+    z = base + (drift + sast) * (1 - .8 * p) * smooth(r, .8, 3) + fine + lumps + crust
+    # the ladder lies in a trodden trench
+    t = (1 - smooth(np.abs(x), .27, .62)) * smooth(y, -.4, .3) * (1 - smooth(y, 6.9, 7.5))
+    return z * (1 - t) + t * (np.minimum(z, .0) * .4 + .010 * fbm(x * 9, y * 9, octaves=3) - .012)
 
 
 def edges(x):
@@ -173,7 +177,7 @@ def wall(x, d, far):
     u, w = x * .75 + .25 * noise(x * .9, d * .9, k + 7), d * .95 + .25 * noise(x * .8, d * .8, k + 8)
     c1, e1 = chunks(u, w, 3 + int(k))
     c2, e2 = chunks(u * 2.7, w * 2.3, 40 + int(k))
-    ice = ice + (.34 * c1 + .11 * c2 - .07 * (1 - smooth(e1, 0, .10))) * smooth(d, .5, 1.4)
+    ice = ice + (.24 * c1 + .09 * c2 - .07 * (1 - smooth(e1, 0, .10))) * smooth(d, .5, 1.4)
     crumb = .20 * fbm(x * 1.5, d * 1.8, k + 1, octaves=3) + .06 * np.abs(fbm(x * 6, d * 6, k + 2, octaves=4))
     return lean - .34 * smooth(d, layer * .7, layer * 1.4) + ice * (1 - snow) + crumb * snow, snow
 

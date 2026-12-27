@@ -12,9 +12,9 @@ import place, motion, body
 FPS, DURATION, SIZE = 60, motion.DURATION, (1920, 1080)
 A = place.A
 SUN_LEFT = 60.0                 # degrees the sun stands left of straight ahead; chosen for the picture, not from the calendar
-SUN_UP = 13.0                  # height above the horizon
+SUN_UP = 11.0                  # height above the horizon
 EXPOSURE = 0.05
-SUN, SKY = 9.0, 0.55
+SUN, SKY = 11.0, 0.50
 
 
 def link(o):
@@ -145,7 +145,7 @@ def glacier():
     n1 = m.noise(m.coord(1.0), 1.3, 5)
     up = m.node("ShaderNodeSeparateXYZ"); m.put(up.inputs[0], m.node("ShaderNodeNewGeometry").outputs["Normal"])
     ledge = m.step(m.math("ADD", up.outputs[2], m.math("MULTIPLY", n1, .35)), .78, .95)
-    ice = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, snow), m.math("SUBTRACT", 1.0, m.math("MULTIPLY", ledge, .55)), clamp=True)
+    ice = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, snow), m.math("SUBTRACT", 1.0, m.math("MULTIPLY", ledge, m.step(depth, 1.0, 3.2, .8, 0.0))), clamp=True)
     white = m.mix(.35, (.87, .885, .90), m.image(A / "snow_02" / "Diffuse.jpg", p2, True))
     band = m.noise(m.coord((.8, .8, 4.2)), .9, 9, .66)
     col = m.image(A / "Ice003" / "Ice003_4K-JPG_Color.jpg", m.coord(1 / 2.6), True)
@@ -155,10 +155,10 @@ def glacier():
     blue = m.mix(m.step(band, .30, .46, .40, 0), blue, (.16, .30, .36))           # clear dark layers
     blue = m.mix(.5, blue, m.mix(1.0, blue, m.mix(.06, (1, 1, 1), col), "MULTIPLY"))
     h = m.image(A / "snow_02" / "Displacement.jpg", p2)
-    grain = m.noise(m.coord(1.0), 260, 3, .7)
+    grain = m.noise(m.coord(1.0), 620, 3, .75)
     hi = m.noise(m.coord((3, 3, 11)), 1.6, 9, .62)
     b = m.bump(m.mix(ice, h, hi), .040, .9)
-    b = m.bump(m.math("MULTIPLY", grain, m.math("SUBTRACT", 1.0, ice)), .0035, 1.0, b)
+    b = m.bump(m.math("MULTIPLY", grain, m.math("SUBTRACT", 1.0, ice)), .0016, 1.0, b)
     m.set(Base_Color=m.mix(ice, white, blue), Normal=b, Specular_IOR_Level=m.mix(ice, (.25,) * 3, (.5,) * 3),
           Roughness=m.mix(ice, (.62,) * 3, (.24,) * 3))
     return m.haze(9000, HAZE).m
@@ -209,12 +209,13 @@ def leather():
     m = Mat("glove")
     black = m.attr("black")
     p = m.coord(1 / .11, "rest")
-    grain = m.image(A / "brown_leather" / "Displacement.jpg", p)
+    pore = m.node("ShaderNodeTexVoronoi"); m.put(pore.inputs["Vector"], m.coord(1.0, "rest")); pore.inputs["Scale"].default_value = 900
+    grain = m.math("ADD", pore.outputs["Distance"], m.math("MULTIPLY", m.noise(m.coord(1.0, "rest"), 150, 5, .6), 2.0))
     c = m.image(A / "brown_leather" / "Diffuse.jpg", p, True)
     worn = m.noise(m.coord(1.0, "rest"), 38, 5, .65)
     tan = m.mix(m.step(worn, .38, .66), (.13, .062, .016), (.44, .225, .048))
     tan = m.mix(.35, tan, m.mix(1.0, tan, m.mix(0.0, c, c), "OVERLAY"))
-    knit = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / .05, "rest"))
+    knit = m.noise(m.coord(1.0, "rest"), 900, 2)
     cloth = m.mix(m.step(worn, .45, .75), (.006, .0065, .008), (.020, .021, .025))
     rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 210, 3, .7), m.math("MULTIPLY", worn, .6)), 1.02, 1.10)
     b = m.bump(m.mix(black, grain, knit), .0009, .8)
@@ -226,11 +227,13 @@ def leather():
 def shell(name="shell", col=(.0035, .0042, .006), size=.10):
     """Tough woven jacket and trouser cloth."""
     m = Mat(name)
-    weave = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / size, "rest"))
+    weave = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / size, "rest"), box=0)
+    crease = m.node("ShaderNodeTexNoise", noise_type="RIDGED_MULTIFRACTAL"); m.put(crease.inputs["Vector"], m.coord((14, 26, 14), "rest"))
+    crease.inputs["Detail"].default_value = 3; crease.inputs["Distortion"].default_value = .8
     dust = m.noise(m.coord(1.0, "rest"), 9, 6, .65)
     rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 160, 3, .7), m.math("MULTIPLY", dust, .9)), 1.17, 1.24)
     m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), m.mix(m.step(dust, .4, .75), col, tuple(c * 1.9 + .003 for c in col)), (.8, .83, .87)),
-          Roughness=.72, Normal=m.bump(weave, .0006, .7), Specular_IOR_Level=.35, Sheen_Weight=.02)
+          Roughness=.72, Normal=m.bump(weave, .0005, .8, m.bump(crease.outputs[0], .0035, .45)), Specular_IOR_Level=.35, Sheen_Weight=.02)
     return m.m
 
 
@@ -330,7 +333,7 @@ def me(p):
             knee, hip = np.array(p["knees"][s]), np.array(p["hips"][s])
             fwd = M[:3, 1]
             shin, thigh = knee - top, hip - knee
-            v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, top + shin * .75, knee + fwd * .02, knee + thigh * .3, hip], 16), fwd)
+            v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, top + shin * .75, knee + fwd * .02, knee + thigh * .35, hip, hip + (0, -.30, .03)], 16), fwd)
             put("trousers", v, f, r, "cloth", 2)
     for s, (point, elbow, shoulder) in p["hands"].items():
         point, elbow, shoulder, stake, tail = (np.array(q, float) for q in (point, elbow, shoulder, motion.STAKES[s], motion.TAIL[s]))
@@ -344,15 +347,15 @@ def me(p):
         front = point + hold * .055
         ahead = front + (stake - front) * t; ahead[:, 2] -= (p.get("sag", .035) * 4 * t * (1 - t))[:, 0]
         q = np.linspace(0, 1, 200)[1:, None]
-        rear = point - hold * .05
-        behind = rear + (tail - rear) * (.10 * q + .90 * q ** 2)
-        behind[:, 2] = tail[2] + (rear[2] - tail[2]) * np.exp(-5.5 * q[:, 0] ** .92) + .10 * q[:, 0]
+        rear = point - hold * .125
+        behind = rear + (tail - rear) * (.30 * q + .70 * q ** 2)
+        behind[:, 2] = tail[2] + (rear[2] - tail[2]) * np.exp(-3.2 * q[:, 0] ** .92) + .10 * q[:, 0]
         behind[:, 0] -= s * .05 * np.sin(np.pi * np.minimum(q[:, 0] * 2.5, 1))
-        line = np.concatenate([behind[::-1], ahead])
+        line = np.concatenate([behind[::-1], point - hold * .125 * np.linspace(.9, 0, 20)[:, None], ahead])
         from scipy.ndimage import gaussian_filter1d
         k = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]); n = int(k[-1] / .012)
         line = np.stack([np.interp(np.linspace(0, k[-1], n), k, line[:, i]) for i in range(3)], 1)
-        line = gaussian_filter1d(line, 1.5, axis=0, mode="nearest")
+        line = gaussian_filter1d(line, 2.5, axis=0, mode="nearest")
         rv, rf, rr = body.pipe(line, .0056, 14); put("rope", rv, rf, rr, "rope")
         v, f, wrist, axis = body.seat(v, f, s, point, hold, elbow)
         put("glove", v, f, r, "glove", 1, black=black)
@@ -367,7 +370,7 @@ def teammate(p):
     c = p["color"]
     x, y = p["at"]
     k = p["size"]
-    gz = float(place.ground(np.array([x]), np.array([y]))[0]) - .035             # boots sink in
+    gz = float(place.ground(np.array([x]), np.array([y]))[0]) - .060             # boots sink in
     R = np.array(Matrix.Rotation(math.radians(p["turn"]), 3, "Z"))
     w = lambda v: (np.asarray(v, float) * k) @ R.T + (x, y, gz)
     back = lambda q: ((np.asarray(q, float) - (x, y, gz)) @ R) / k
@@ -390,11 +393,11 @@ def teammate(p):
         if p.get("wave") and side > 0:
             hand, elbow, axis = np.array([s * .43, -.12, 1.72]), np.array([s * .43, -.06, 1.44]), np.array([-s, 0., .15])
         else:
-            hand, elbow, axis = np.array([s * .31, -.20, .93]), np.array([s * .35, .03, 1.12]), np.array([.05, -.9, .35])
+            hand, elbow, axis = np.array([s * .25, -.17, .87]), np.array([s * .285, .05, 1.11]), np.array([.05, -.9, .35])
         v, f, r, black = body.glove("relaxed", 2, curl=(28, 40, 25), thumb=(12, 14, 16))
         v, f, wrist, ax = body.seat(v, f, side, hand, axis, elbow)
         put("glove", w(v), f, r, "glove", 1, black=black)
-        v, f, r = body.limb_cloth("sleeve", body.bezier([wrist - ax * .006, wrist + ax * .07, elbow, elbow + (shoulder - elbow) * .5, shoulder + (-s * .03, 0, 0)], 16), (0, -1, 0), 1.12); put("sleeve", w(v), f, r, c, 1)
+        v, f, r = body.limb_cloth("sleeve", body.bezier([wrist - ax * .006, wrist + ax * .07, elbow, elbow + (shoulder - elbow) * .5, shoulder + (-s * .06, 0, 0)], 16), (0, -1, 0), 1.12, 1); put("sleeve", w(v), f, r, c, 1)
     return w
 
 
@@ -402,13 +405,13 @@ def clasp(p, w):
     """Their right hand and mine around each other's wrists."""
     gz = float(place.ground(np.array([0.0]), np.array([16.0]))[0])
     mid = motion.HOLD + (0, 0, gz)
-    mine = np.array(p["eye"]) + (.24, -.05, -.32); theirs = w((-.175, .005, 1.405))
+    mine = np.array(p["eye"]) + (.16, .12, -.30); theirs = w((-.175, .005, 1.405))
     line = theirs - mine; line /= np.linalg.norm(line)
     side = np.cross(line, (0, 0, 1)); side /= np.linalg.norm(side)
     up = np.cross(side, line)
     for who, s0, d, mat in ((1, mine, line, "cloth"), (2, theirs, -line, p["jacket"])):
         # palm on palm, thumbs up, fingers around the back of the other hand
-        elbow = s0 + (mid - s0) * .47 + (0, 0, -.13)
+        elbow = s0 + (mid - s0) * .47 + (0, 0, -.08)
         v, f, r, black = body.glove("clasp", 3, curl=(40, 58, 34), thumb=(10, 22, 22))
         v, f, wrist, ax = body.seat(v, f, 1, mid, up * .93 + d * .30, elbow, np.array([.012, .017, -.066]))
         put("glove", v, f, r, "glove", 1, black=black)
@@ -464,6 +467,11 @@ def ladder():
     return root
 
 
+def sun_direction():
+    a = math.radians(SUN_LEFT)
+    return Vector((-math.sin(a), math.cos(a), math.tan(math.radians(SUN_UP)))).normalized()
+
+
 def light():
     """One low warm sun. The scanned sky lights the shadows; its own sun is removed because it stands too high."""
     s = bpy.context.scene
@@ -494,8 +502,7 @@ def light():
     w.cycles.sampling_method = "MANUAL"; w.cycles.sample_map_resolution = 1024
     l = link(bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN")))
     l.data.energy, l.data.angle, l.data.color = SUN, math.radians(.6), (1.0, .80, .58)
-    d = Vector((-math.sin(math.radians(SUN_LEFT)), math.cos(math.radians(SUN_LEFT)), math.tan(math.radians(SUN_UP))))
-    l.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+    l.rotation_euler = sun_direction().to_track_quat("Z", "Y").to_euler()
 
 
 def setup(quality):
@@ -562,6 +569,10 @@ def render(t, path):
     cam.matrix_world = aim(Vector(eye), *look)
     # render linear light, add the glow a lens gives a very bright spot, then apply the film look
     raw = path + ".exr"
+    if os.environ.get("BORDER"):                # x0 y0 x1 y1 as parts of the frame, from the top left, for close looks
+        x0, y0, x1, y1 = map(float, os.environ["BORDER"].split())
+        s.render.use_border = s.render.use_crop_to_border = True
+        s.render.border_min_x, s.render.border_max_x, s.render.border_min_y, s.render.border_max_y = x0, x1, 1 - y1, 1 - y0
     s.render.image_settings.file_format = "OPEN_EXR"
     s.render.filepath = raw
     bpy.ops.render.render(write_still=True)
@@ -572,6 +583,14 @@ def render(t, path):
     hot = np.minimum(np.maximum(px[..., :3] - 2.5, 0), 60)
     for sigma, k in ((.004, .10), (.02, .05), (.07, .045), (.22, .035)):
         px[..., :3] += k * cv2.GaussianBlur(hot, (0, 0), sigma * w) * (1 + 40 * sigma)
+    if not os.environ.get("BORDER"):
+        # veil of light from the sun, also when it stands just outside the picture
+        q = cam.matrix_world.inverted().to_3x3() @ sun_direction()
+        if q.z < -.2:
+            f = cam.data.lens / 36 * w
+            yy, xx = np.mgrid[:h, :w]
+            d = np.hypot(xx - (w / 2 + q.x / -q.z * f), yy - (h / 2 + q.y / -q.z * f)) / w
+            px[..., :3] += (.55 * np.exp(-d / .055) + .10 * np.exp(-d / .20))[..., None] * np.array([1.0, .86, .66])
     im.pixels.foreach_set(px.ravel())
     s.render.image_settings.file_format = "PNG"
     s.render.image_settings.color_mode, s.render.image_settings.color_depth = "RGB", "8"

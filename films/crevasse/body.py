@@ -187,7 +187,7 @@ def bezier(points, n=60):
 _cloth = None
 
 
-def limb_cloth(kind, P, up=(0, 0, 1), wide=1.0):
+def limb_cloth(kind, P, up=(0, 0, 1), wide=1.0, tuck=0):
     """The simulated sleeve or trouser leg laid along the polyline P."""
     global _cloth
     if _cloth is None:
@@ -196,8 +196,10 @@ def limb_cloth(kind, P, up=(0, 0, 1), wide=1.0):
     v = v.copy()
     if kind == "sleeve":
         v[:, :2] *= (.70 + .30 * ramp(v[:, 2], .02, .22))[:, None]                # the cuff is drawn in over the glove
+    if tuck:                                                                   # the armhole narrows into the jacket
+        v[:, :2] *= (1 - .42 * ramp(v[:, 2], .84, 1.0))[:, None]
     if kind == "leg":
-        v[:, :2] *= (.80 + .20 * ramp(v[:, 2], .02, .20))[:, None]                 # drawn in around the boot
+        v[:, :2] *= (.72 + .28 * ramp(v[:, 2], .02, .20))[:, None]                 # drawn in around the boot
     P = np.asarray(P, float); T, S, N = frames_along(P, up)
     d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); d /= d[-1]
     z = v[:, 2]
@@ -366,14 +368,14 @@ def glove(name="grip", level=3, **pose):
     back = -nr[:, 1]
     # stretch fabric: back of the hand and the cuff
     e1 = np.minimum.reduce([(back - .10) * .030, z + .074 + .10 * (x - .01) ** 2 / .03, .012 - z, .045 - x + .35 * (z + .03)])
-    cuff = (z - .004) * .5
+    cuff = (z - .026) * .5
     side = np.minimum((np.abs(nr[:, 0]) - .72) * .012, -.104 - z)               # black strips between the fingers
     field = np.maximum.reduce([e1, cuff, side]) + .0006 * noise(x * 90, z * 90)
     black = ramp(field, -.0005, .0005)
     # knuckle guard: a padded leather bar
     guard = np.exp(-((z + .086) / .012) ** 2) * ramp(back, .2, .6)
     q = r * 1000
-    joint = np.exp(-((z + .125) / .010) ** 2) + np.exp(-((z + .160) / .008) ** 2) + .8 * np.exp(-((z + .005) / .018) ** 2) + .25
+    joint = np.exp(-((z + .125) / .010) ** 2) + np.exp(-((z + .160) / .008) ** 2) + .8 * np.exp(-((z - .010) / .018) ** 2) + .25
     fold = ridged(q[:, 0] / 26, q[:, 1] / 26, q[:, 2] / 8, octaves=3)
     soft = fbm(q[:, 0] / 22, q[:, 1] / 22, q[:, 2] / 22, octaves=3)
     seam = np.exp(-(field / .0009) ** 2) + .8 * np.exp(-((z + .100 + .06 * (x - .015)) / .0010) ** 2) * ramp(back, 0, .3)
@@ -381,8 +383,8 @@ def glove(name="grip", level=3, **pose):
     d = .0011 * fold * np.minimum(joint, 1.3) + .0016 * soft + .0026 * guard - .0016 * seam + .0006 * pipe_ + .0006 * (1 - black)
     v = v + n * d[:, None]
     # wrist: elastic, then the gauntlet
-    v = v - n * (.0035 * ramp(z, .030, .050))[:, None]
-    w = np.exp(-((z - .022) / .007) ** 2)
+    v = v - n * (.0035 * ramp(z, .044, .062))[:, None]
+    w = np.exp(-((z - .036) / .007) ** 2)
     v = v - n * (.0030 * w + .0005 * w * np.sin(q[:, 0] * 2.6))[:, None]
     _gloves[name] = v, f, r, black
     return _gloves[name]
@@ -399,7 +401,7 @@ def seat(v, f, side, point, rope, elbow, grip=GRIP):
     Y = np.cross(Z, X * side)
     R = np.stack([X, Y, Z], 1)                                                # hand x is measured toward the thumb
     w = lambda p: (np.asarray(p) - grip) @ R.T + point
-    return w(v), (f if side > 0 else f[:, ::-1]), w((.018, .004, .012)), Z
+    return w(v), (f if side > 0 else f[:, ::-1]), w((.018, .004, .030)), Z
 
 
 # ---------------------------------------------------------------- teammates; local space faces -y, 1.69 m tall before scaling
@@ -430,16 +432,18 @@ def part(keep, level=1, grow=.0, relax=0):
 def torso():
     """An insulated jacket: stitched baffles over the chest, open where the sleeves go in."""
     from place import noise
-    v, f, r = part(lambda v: (v[:, 2] > .80) & (v[:, 2] < 1.47) & (np.abs(v[:, 0]) < .185), 2, .034, 10)
+    v, f, r = part(lambda v: (v[:, 2] > .80) & (v[:, 2] < 1.47) & (np.abs(v[:, 0]) < .200), 3, .034, 10)
     n = quad_normals(v, f)
     c = v - np.array([0, -.02, 1.1])
     if (n[:, :2] * c[:, :2]).sum() < 0:
         n = -n
     z = v[:, 2] + .006 * noise(v[:, 0] * 9, v[:, 1] * 9)
-    puff = np.abs(np.sin(z / .075 * np.pi)) ** .55
+    puff = np.abs(np.sin(z / .075 * np.pi)) ** .38
     wr = noise(v[:, 0] * 26, v[:, 1] * 26, v[:, 2] * 60) * .005 + noise(v[:, 0] * 11, v[:, 1] * 11, v[:, 2] * 16) * .010
     front = np.exp(-(v[:, 0] / .012) ** 2) * (v[:, 1] < 0)
-    return v + n * ((.022 * puff + wr - .010 * front) * (1 - ramp(np.abs(v[:, 0]), .165, .205)))[:, None], f, r
+    a = np.arctan2(v[:, 0], -v[:, 1])
+    r = np.stack([a * .2, v[:, 2], 0 * a], 1)
+    return v + n * ((.022 * puff + wr - .010 * front) * (1 - ramp(np.abs(v[:, 0]), .180, .225)))[:, None], f, r
 
 
 def head_parts():
@@ -500,7 +504,7 @@ def harness():
     """Backpack shoulder straps and chest strap over the jacket, hip belt and leg loops of the harness."""
     out = []
     for s in (-1, 1):
-        out.append(ribbon2(bezier([(s * .10, .13, 1.40), (s * .105, .03, 1.485), (s * .11, -.10, 1.44), (s * .115, -.185, 1.33), (s * .125, -.200, 1.20), (s * .165, -.120, 1.06), (s * .20, .0, 1.0)], 12), .055, np.array([s * .08, 0, 1.2]), .012))
+        out.append(ribbon2(bezier([(s * .10, .13, 1.40), (s * .105, .03, 1.485), (s * .11, -.10, 1.44), (s * .115, -.185, 1.33), (s * .125, -.200, 1.20), (s * .165, -.120, 1.08), (s * .200, .06, 1.08)], 12), .055, np.array([s * .08, 0, 1.2]), .005))
     a = np.linspace(-np.pi, 0, 40)
     out.append(ribbon2(np.stack([.215 * np.cos(a), -.03 + .185 * np.sin(a), .955 + 0 * a], 1), .045, np.array([0, -.03, .955]), .010))
     out.append(ribbon2(bezier([(-.115, -.196, 1.30), (0, -.215, 1.295), (.115, -.196, 1.30)], 12), .020, np.array([0, 0, 1.3]), .004))
