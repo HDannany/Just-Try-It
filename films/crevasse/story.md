@@ -2,14 +2,14 @@
 
 **In one sentence:** I cross a ladder over a crevasse, my foot slips off a rung, I catch myself on the ropes and run to my team.
 **Length, size, frame rate:** 15 s, 1920x1080, 60 fps, one take, first person
-**Main light:** one low warm sun from the left; cooler sky. Nothing at the camera
-**Reference:** none attached yet. Tones and flicker cannot be matched without it
+**Main light:** one low warm sun, ahead and to the left; cooler sky. Nothing at the camera
+**Reference:** one photo, measured in reference.md. No clip, so flicker has no target to compare with
 
 The scene and length are the examples from the brief; the user has not changed them.
 
 ## Place, in meters
 
-Crevasse 3.9 m wide, crossed on one aluminium ladder lying flat, rungs 0.30 m apart (typical value, to be checked against a product page). Two hand ropes at hip height, one each side. Team of three waits about 10 m beyond the far edge, faces behind goggles and scarves.
+Crevasse 3.9 m wide, crossed on two aluminium ladder lengths clamped together at rung 8-9 and lying flat, rungs 0.30 m apart (typical value, to be checked against a product page). Two hand ropes, one in each hand, tied to stakes on the far edge. Team of three waits about 10 m beyond the far edge, faces behind goggles and scarves.
 
 ## Story by seconds
 
