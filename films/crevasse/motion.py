@@ -47,11 +47,15 @@ def ring(t, start, size, hertz, fade):
 # ---- feet: heel y, z, pitch (toes up is positive)
 R = RUNG_TOP
 _right = track((-.2, heel(7), R, 0), (.62, heel(7), R, 0), (.78, heel(7) + .02, R + .035, -12), (1.05, heel(9) - .02, R + .17, -10), (1.30, heel(11) - .05, R + .09, 14),
-               (RIGHT_LANDS, heel(11), R, 2), (1.50, heel(11), R, 0), (1.64, heel(11), R, 0), (SLIPS, heel(11) + .012, R, 0), (1.78, heel(11) + .14, R - .005, 8), (1.83, heel(11) + .235, R - .05, 30),
-               (1.95, 3.600, -.12, 34), (2.09, 3.620, -.235, 16), (2.24, 3.665, -.20, -2), (2.51, 3.615, -.225, 12), (2.75, 3.64, -.215, 4), (2.95, 3.625, -.22, 9), (PULLS, 3.625, -.215, 10),
-               (3.42, 3.61, -.12, 32), (3.62, 3.60, .06, 34), (3.80, 3.46, .19, 16), (3.95, heel(11) + .02, .13, 4), (PLANTED, heel(11), R, 0), (6, heel(11), R, 0))
+               (RIGHT_LANDS, heel(11), R, 2), (1.50, heel(11), R, 0), (1.64, heel(11), R, 0), (SLIPS, heel(11) + .010, R, 0),
+               # the way through the gap was searched by computer: toe down, 1-2 cm clear of both rungs
+               (1.77, 3.45, .108, -4), (1.81, 3.510, .128, -17), (1.85, 3.580, .102, -31), (1.89, 3.600, .020, -32), (1.94, 3.600, -.070, -23), (2.00, 3.600, -.195, -18), (2.07, 3.580, -.300, -10),
+               (2.22, 3.595, -.280, -20), (2.46, 3.570, -.300, -6), (2.74, 3.590, -.288, -15), (2.96, 3.575, -.297, -9), (PULLS, 3.575, -.295, -10),
+               (3.30, 3.600, -.230, -18), (3.42, 3.600, -.080, -22), (3.52, 3.608, .025, -31), (3.60, 3.545, .135, -28), (3.72, 3.470, .180, -10), (3.95, heel(11) + .02, .12, 3), (PLANTED, heel(11), R, 0), (6, heel(11), R, 0))
 _left = track((-.2, heel(6), R + .15, -8), (0, heel(7) - .10, R + .16, -4), (.25, heel(9) - .16, R + .11, 12), (LEFT_LANDS, heel(9), R, 2), (.55, heel(9), R, 0), (LEFT_LIFTS, heel(9), R, 0),
               (4.58, heel(9) + .03, R + .04, -14), (4.85, heel(11) - .03, R + .17, -10), (5.10, heel(13) - .08, R + .11, 12), (5.3, heel(13), R, 0))
+
+_right_x = track((-.2, .092), (SLIPS, .092), (1.86, .035), (2.07, .000), (3.45, .000), (3.60, .03), (3.95, .092), (6, .092))      # the boot falls toward the middle
 
 # ---- where the closed hand sits on the rope, along y; and how far it is open while it slides
 _hand_r = track((-.25, 2.12), (-.05, 2.14), (.40, 2.72), (1.22, 2.72), (1.66, 3.40), (4.38, 3.40), (4.85, 3.87), (6, 3.93))
@@ -61,7 +65,7 @@ _open_l = track((-.2, 0), (.76, 0), (.90, .8), (1.26, .7), (1.40, 0), (6, 0))
 
 # ---- body: how far the fall has gone (0 upright, 1 hanging), driven by gravity at first
 _eye_y = track((-.3, 1.82), (0, 1.99), (.45, 2.30), (.85, 2.52), (1.45, 2.89), (SLIPS, 2.96), (CAUGHT, 2.94), (2.4, 2.92), (PULLS, 2.92), (3.7, 3.00), (PLANTED, 3.08), (4.42, 3.16), (5.0, 3.46), (5.4, 3.64))
-_eye_x = track((-.3, .03), (.1, .02), (.62, -.045), (1.2, -.05), (1.6, .035), (CAUGHT, .045), (3.0, .01), (3.6, -.04), (4.2, .0), (4.6, .035), (5.3, .03))
+_eye_x = track((-.3, .03), (.1, .02), (.62, -.045), (1.2, -.05), (1.6, .0), (CAUGHT, -.085), (3.0, -.09), (3.6, -.07), (4.2, .0), (4.6, .035), (5.3, .03))
 _look = track((-.3, -31, 0), (.2, -34, 0), (.9, -41, -1), (1.45, -45, -2), (SLIPS, -45.5, -2), (1.95, -47, -3), (2.18, -52, -4), (2.6, -49, -2), (PULLS, -48, -1), (3.6, -46, -2),
               (PLANTED, -40, -1), (LOOKS_UP, -38, 0), (4.62, -19, 4), (5.0, -14.5, 9), (5.4, -14, 11))
 _roll = track((-.3, 1.2), (.45, -1.0), (1.1, 1.4), (SLIPS, -.5), (1.92, 4.0), (2.16, 8.0), (2.5, 5.5), (PULLS, 4.5), (3.7, 1.5), (PLANTED, 0), (4.6, 1.0), (5.3, -.6))
@@ -88,7 +92,7 @@ def fall(t):
     return float(np.interp(q, np.arange(len(_DROP)), _DROP)) * (1 - float(_rise(t)[0]))
 
 
-_rise = track((3.05, 0), (PULLS + .15, .04), (3.38, .46), (3.60, .50), (3.84, .94), (4.10, 1.0))
+_rise = track((3.05, 0), (3.22, .03), (3.40, .24), (3.52, .40), (3.62, .36), (3.90, .95), (4.15, 1.0))                       # two heaves
 
 
 def step_bob(t):
@@ -157,17 +161,19 @@ def pose(t):
     s = fall(t)
     eye, *look = head(t)
     load = np.clip(s, 0, 1.3)
-    sit = fall(t + .035); sit = sit if sit < .7 else .7 + .3 * np.tanh((sit - .7) / .3)      # the hips drop first and stop softer
+    settle = lambda q: q if q < .7 else .7 + .3 * np.tanh((q - .7) / .3)
+    drop = {1: settle(fall(t + .115)), -1: settle(fall(t + .035))}                 # the right hip is pulled down first, then the left
     p = dict(eye=eye, look=look, feet={}, knees={}, hips={}, hands={}, hold={}, open={}, reach={}, load=load, pluck={}, sag=.035 - .026 * min(load, 1))
     for side, f in ((1, _right(t)), (-1, _left(t))):
         y, z, pitch = f
-        spread = .092 + (.012 * min(load, 1) if side > 0 else 0)
+        spread = float(_right_x(t)[0]) if side > 0 else .092
         foot = on_ladder((side * spread, y, z), t)
         p["feet"][side] = foot, -5 * side, pitch - 0.0
-        hip = np.array([side * .10 + .5 * eye[0], _eye_y(t)[0] - .11 + .16 * sit, .89 + step_bob(t) + breath(t) - .455 * sit])
+        sit = drop[side]
+        hip = np.array([side * .10 + .5 * eye[0], _eye_y(t)[0] - .11 + (.38 if side > 0 else .20) * sit, .89 + step_bob(t) + breath(t) - .455 * sit])
         a = np.radians(pitch)
         ankle = foot + np.array([0, .080 * np.cos(a) - .24 * np.sin(a), .080 * np.sin(a) + .24 * np.cos(a)])      # top of the boot
-        pole = (side * (.18 + (.02 * min(load, 1) if side < 0 else -.05 * min(load, 1))), 1.0, .35)
+        pole = (side * (.18 + (.02 * min(load, 1) if side < 0 else 1.15 * min(max(load, 1 - spread / .092), 1))), 1.0, .35)
         p["knees"][side], k = two_bones(hip, ankle, THIGH, SHIN - .10, pole)
         p["hips"][side] = hip; p["reach"]["leg", side] = k
     for side, (h, o) in {1: (_hand_r, _open_r), -1: (_hand_l, _open_l)}.items():

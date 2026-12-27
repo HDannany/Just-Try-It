@@ -158,28 +158,26 @@ def glacier():
     up = m.node("ShaderNodeSeparateXYZ"); m.put(up.inputs[0], m.node("ShaderNodeNewGeometry").outputs["Normal"])
     ledge = m.step(m.math("ADD", up.outputs[2], m.math("MULTIPLY", n1, .35)), .78, .95)
     # snow hangs down into the ice in uneven tongues
-    ragged = m.math("MULTIPLY", m.math("SUBTRACT", m.noise(m.coord((1, 1, .6)), 2.6, 9, .68), .5), 2.6)
+    ragged = m.math("MULTIPLY", m.math("SUBTRACT", m.noise(m.coord((1, 1, .6)), 2.6, 5, .68), .5), 2.6)
     snow = m.step(m.math("ADD", snow, m.math("MULTIPLY", ragged, m.step(depth, .15, .5))), .22, .78)
     ice = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, snow), m.math("SUBTRACT", 1.0, m.math("MULTIPLY", ledge, m.step(depth, 1.0, 3.2, .8, 0.0))), clamp=True)
     white = m.mix(.35, (.87, .885, .90), m.image(A / "snow_02" / "Diffuse.jpg", p2, True))
-    band = m.noise(m.coord((.8, .8, 4.2)), .9, 9, .66)
-    col = m.image(A / "Ice003" / "Ice003_4K-JPG_Color.jpg", m.coord(1 / 2.6), True)
+    band = m.noise(m.coord((.8, .8, 4.2)), .9, 6, .66)
     deep = m.step(m.math("ADD", depth, m.math("MULTIPLY", band, 1.0)), .9, 7.5)
     blue = m.mix(deep, (.60, .74, .80), (.035, .115, .17))
     blue = m.mix(m.step(band, .48, .80, 0, .34), blue, (.66, .83, .90))          # bubbly white ice
     blue = m.mix(m.step(band, .30, .46, .40, 0), blue, (.16, .30, .36))           # clear dark layers
-    streak = m.noise(m.coord((.9, .9, 5.0)), 1.1, 7, .62)                     # layers, one for every winter
+    streak = m.noise(m.coord((.9, .9, 5.0)), 1.1, 5, .62)                     # layers, one for every winter
     blue = m.mix(m.step(streak, .52, .74, 0, .40), blue, (.70, .86, .92)); blue = m.mix(m.step(streak, .26, .44, .38, 0), blue, (.07, .20, .27))
-    blue = m.mix(.03, blue, col, "MULTIPLY")
     h = m.image(A / "snow_02" / "Displacement.jpg", p2)
     grain = m.noise(m.coord(1.0), 620, 3, .75)
     # broken faces: a scanned rock face at two sizes stands in for fractured ice, with soft noise in between
     rock = lambda k: m.image(A / "rock_face_03" / "Displacement.jpg", m.coord(k))
-    b = m.bump(m.math("MULTIPLY", rock(1 / 3.1), ice), .16, .8)
+    b = m.bump(m.math("MULTIPLY", rock(1 / 3.1), ice), .10, .7)
     b = m.bump(m.math("MULTIPLY", rock(1 / 1.05), ice), .040, .7, b)
     # crumbly snow: lumps the size of a fist down to a pea where the snow is broken off, flat where wind has packed it
     broken = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, ice), m.step(depth, .02, .20, .15, 1.0))
-    b = m.bump(m.math("MULTIPLY", m.noise(m.coord(1.0), 16, 8, .72), broken), .085, .9, b)
+    b = m.bump(m.math("MULTIPLY", m.noise(m.coord(1.0), 16, 4, .72), broken), .085, .9, b)
     b = m.bump(m.math("MULTIPLY", h, m.math("SUBTRACT", 1.0, ice)), .040, .9, b)
     b = m.bump(m.math("MULTIPLY", grain, m.math("SUBTRACT", 1.0, ice)), .0016, 1.0, b)
     m.set(Base_Color=m.mix(ice, white, blue), Normal=b, Specular_IOR_Level=m.mix(ice, (.25,) * 3, (.5,) * 3),
@@ -187,7 +185,7 @@ def glacier():
     # light that has travelled through the ice: strongest near the top, gone a few meters down
     glow = m.math("MULTIPLY", ice, m.math("ADD", m.step(depth, .3, 5.0, .018, 0.0), m.math("MULTIPLY", m.step(band, .45, .70), m.step(depth, .4, 4.0, .045, 0.0))))
     soak = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, ice), m.math("MULTIPLY", m.step(depth, .01, .15), m.step(depth, .2, 1.6, .075, .03)))      # sunlight soaked through the snow edge
-    soak = m.math("MULTIPLY", soak, m.math("MULTIPLY", m.step(m.noise(m.coord((1, 1, 1.8)), 7, 9, .74), .36, .64, .15, 1.7), m.step(m.noise(m.coord((.5, .5, 9)), 1.6, 5, .6), .36, .62, .5, 1.4)))
+    soak = m.math("MULTIPLY", soak, m.math("MULTIPLY", m.step(m.noise(m.coord((1, 1, 1.8)), 9, 4, .70), .34, .66, .45, 1.45), m.step(m.noise(m.coord((.5, .5, 9)), 1.6, 3, .6), .36, .62, .75, 1.2)))
     m.set(Emission_Color=m.mix(ice, (.66, .80, .95), (.22, .58, .78)), Emission_Strength=m.math("ADD", glow, soak))
     return m.haze(9000, HAZE).m
 
@@ -278,7 +276,7 @@ def shell(name="shell", col=(.0030, .0036, .005), size=.045):
     h1, t1 = m.stitched(side, w); h2, _ = m.stitched(cross, u)
     strap = m.math("MULTIPLY", m.step(w, .0145, .016), m.step(w, .042, .0435, 1.0, 0.0))
     patch = m.math("MULTIPLY", m.step(m.math("PINGPONG", m.math("ADD", u, .035), .1146), .0573, .0580), m.step(wave, .170, .1705))
-    base = m.mix(m.math("MULTIPLY", patch, .55), base, tuple(c * 3.2 + .004 for c in col))
+    base = m.mix(m.math("MULTIPLY", patch, .15), base, tuple(c * 3.2 + .004 for c in col))
     base = m.mix(strap, base, (.014, .015, .018))
     base = m.mix(m.math("MULTIPLY", t1, .6), base, (.040, .040, .042))
     seams = m.bump(m.math("ADD", m.math("ADD", h1, h2), m.math("MULTIPLY", strap, 2.0)), .0013, .9, m.bump(crease.outputs[0], .0025, .30))
@@ -422,7 +420,10 @@ def me(p):
         rear = point - hold * .125
         behind = rear + (tail - rear) * (.30 * q + .70 * q ** 2)
         behind[:, 2] = tail[2] + (rear[2] - tail[2]) * np.exp(-3.2 * q[:, 0] ** .92) + .10 * q[:, 0]
-        behind[:, 0] -= s * .05 * np.sin(np.pi * np.minimum(q[:, 0] * 2.5, 1))
+        # under my weight the rope behind me is pulled straight as well
+        taut = min(p["load"], 1.0) * .92
+        behind = behind * (1 - taut) + (rear + (tail - rear) * q) * taut
+        behind[:, 0] -= (1 - taut) * s * .05 * np.sin(np.pi * np.minimum(q[:, 0] * 2.5, 1))
         line = np.concatenate([behind[::-1], point - hold * .125 * np.linspace(.9, 0, 20)[:, None], ahead])
         k = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
         line = np.stack([np.interp(np.linspace(0, k[-1], ROPE_POINTS), k, line[:, i]) for i in range(3)], 1)
@@ -585,7 +586,7 @@ def setup(quality):
     c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 4, 3, 2
     c.sample_clamp_indirect = 8
     c.use_light_tree = False                    # one sun and the sky: a tree only costs time
-    c.samples = int(os.environ.get("SAMPLES", 6 if quality == "preview" else 10))
+    c.samples = int(os.environ.get("SAMPLES", 6 if quality == "preview" else 8))
     s.render.resolution_x, s.render.resolution_y = SIZE
     s.render.resolution_percentage = int(os.environ.get("PERCENT", 25 if quality == "preview" else 100))
     s.render.use_persistent_data = True

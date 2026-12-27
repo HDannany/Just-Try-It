@@ -38,6 +38,24 @@ hold("left hand on the rope", hand[-1], 1.47, m.SLIPS, 1)
 hang = lambda s: hand[s][:, :2]
 hold("right hand, sideways, hanging", hang(1), 2.2, 3.0, 60)
 
+# side view of the boot with its crampon (y, z), against the rungs it has to pass between
+SIDE = np.array([(-.02, -.035), (.30, -.03), (.315, .0), (.30, .07), (.22, .10), (.17, .16), (.165, .24), (-.01, .24), (-.01, .05)])
+worst = (9, 0, 0)
+for t in np.arange(1.80, 3.80, 1 / 240):
+    y, z, a = m._right(t); a = np.radians(a)
+    B = SIDE @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]) + (y, z)
+    for n in (11, 12):
+        c = np.array([m.rung(n), .058]); A, D = B, np.roll(B, -1, 0)
+        u = np.clip(((c - A) * (D - A)).sum(1) / ((D - A) ** 2).sum(1), 0, 1)
+        d = np.linalg.norm(A + u[:, None] * (D - A) - c, axis=1).min()
+        cr = (D - A)[:, 0] * (c - A)[:, 1] - (D - A)[:, 1] * (c - A)[:, 0]
+        inside = sum((A[i, 1] > c[1]) != (D[i, 1] > c[1]) and c[0] < A[i, 0] + (c[1] - A[i, 1]) * (D[i] - A[i])[0] / (D[i] - A[i])[1] for i in range(len(A))) % 2
+        p = m.pose(t); K = p["knees"][1][1:]; top = B[6:8].mean(0); w = np.clip((c - top) @ (K - top) / ((K - top) @ (K - top)), 0, 1)
+        shin = np.linalg.norm(top + w * (K - top) - c) - .045                    # the trouser leg is soft; 45 mm is the leg inside
+        worst = min(worst, (-d if inside else d, t, n), (shin, t, n + .5))
+bad += worst[0] < .004
+print(f"{'ok ' if worst[0] >= .004 else 'BAD'} boot against the rungs: closest {worst[0] * 1000:.0f} mm at {worst[1]:.2f} s, rung {int(worst[2])}{' (shin)' if worst[2] % 1 else ''}")
+
 parts = dict(eye=np.array([p["eye"] for p in P]))
 for s, n in ((1, "right"), (-1, "left")):
     parts |= {f"{n} foot": np.array([p["feet"][s][0] for p in P]), f"{n} knee": np.array([p["knees"][s] for p in P]),
