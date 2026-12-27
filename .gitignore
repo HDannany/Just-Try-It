@@ -1,3 +1,4 @@
 # Rendered frames are rebuilt by tools/render.py
 films/*/frames/
+films/*/sim/build/
 __pycache__/

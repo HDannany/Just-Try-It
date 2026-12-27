@@ -20,6 +20,7 @@ Copy `films/_template` to `films/NAME`:
 - `story.md` story by seconds, the 3 stills, the pick, render time, review findings
 - `motion.py` all motion (rule 4)
 - `scene.py` `FPS`, `DURATION`, `SIZE`, `setup(quality)`, `render(t, path)`; no motion in here
+- `sim/` for simulated films: solver, `run.py` and the saved `cache.npz`. Light, camera and look only read the cache
 - `sound.py` writes `sound/mix.wav`, with event times taken from `motion.py`
 - `assets/` with `sources.md`: every file with its license, written before the file is used
 - `frames/` rendered frames, not in git

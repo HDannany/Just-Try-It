@@ -43,7 +43,8 @@ def finished(path):
 def fingerprint(film):
     """Hash of everything that decides how a frame looks."""
     h = hashlib.sha256()
-    files = sorted(film.glob("*.py")) + sorted(p for p in (film / "assets").rglob("*") if p.is_file())
+    files = sorted([*film.glob("*.py"), *film.glob("*.c"), *(film / "sim").glob("*.npz")])
+    files += sorted(p for p in (film / "assets").rglob("*") if p.is_file())
     for p in files:
         if p.name in ("sound.py", "sources.md"):
             continue
