@@ -27,4 +27,4 @@ def fall(s):
 
 def camera(t):
     """Locked off: it is already there when it happens. Eye, target, vertical field of view (degrees)."""
-    return (0.10, -1.15, 0.19), (0.02, 0.0, 0.095), 21.0
+    return (0.16, -1.15, 0.38), (0.085, 0.0, 0.085), 25.5

@@ -37,7 +37,7 @@ out.parent.mkdir(exist_ok=True)
 cmd = ["ffmpeg", "-y", "-v", "error", "-framerate", str(info["fps"]), "-i", str(folder / "f_%05d.png")]
 if not a.silent:
     cmd += ["-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-af", "apad"]
-cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
+cmd += ["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
         "-c:v", "libx264", "-preset", "slow", "-crf", str(a.crf),
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
         "-t", f"{length:.6f}", "-movflags", "+faststart", str(out)]

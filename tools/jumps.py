@@ -62,6 +62,15 @@ def around(series, k, reach=4):
     return np.median(series[near], axis=0)
 
 
+def trail(k, steps):
+    """Largest change in the 5x5 cells around each cell, in the given steps from k."""
+    near = [change[k + j] for j in steps if 0 <= k + j < len(change)]
+    if not near:
+        return np.full((ROWS, COLS), np.inf)
+    p = np.pad(np.max(near, axis=0), 2)
+    return np.lib.stride_tricks.sliding_window_view(p, (5, 5)).max(axis=(2, 3))
+
+
 whole = change.mean(axis=(1, 2))
 found = 0
 for k in range(len(change)):
@@ -70,16 +79,26 @@ for k in range(len(change)):
         print(f"JUMP    frame {num[k]} -> {num[k + 1]}: whole picture {whole[k]:.2f}, neighbors {base:.2f}")
         found += 1
         continue
-    # One part of the frame: stricter, because a small moving edge crosses cells unevenly.
-    local = around(change, k)
-    score = np.where(change[k] > 4 * a.floor, change[k] / np.maximum(local, 0.2), 0)
+    # One part of the frame: something that moves leaves a trail in the cells and steps around it,
+    # something that pops in, out or flickers does not. Edge cells are skipped: things may enter there.
+    before, after = trail(k, (-3, -2)), trail(k, (2, 3))
+    quiet = np.minimum(before, after)
+    score = np.where(change[k] > 4 * a.floor, change[k] / np.maximum(quiet, 0.2), 0)
+    score[[0, -1]] = 0
+    score[:, [0, -1]] = 0
     r, c = np.unravel_index(score.argmax(), score.shape)
-    if score[r, c] > 2 * a.ratio:
+    if score[r, c] > 4 * a.ratio:
         print(f"JUMP    frame {num[k]} -> {num[k + 1]}: only near x {100 * (c + .5) / COLS:.0f}%, "
-              f"y {100 * (r + .5) / ROWS:.0f}%, {change[k][r, c]:.2f}, neighbors {local[r, c]:.2f}")
+              f"y {100 * (r + .5) / ROWS:.0f}%, {change[k][r, c]:.2f}, surroundings {quiet[r, c]:.2f}")
         found += 1
+runs = []
 for i in frozen:
-    print(f"FROZEN  frame {i} is identical to the one before it")
+    if runs and runs[-1][1] == i - 1:
+        runs[-1][1] = i
+    else:
+        runs.append([i, i])
+for i, j in runs:
+    print(f"FROZEN  frame {i} is identical to the one before it" if i == j else f"FROZEN  frames {i - 1} to {j} are all identical")
 print(f"{len(frames)} frames, {found} jumps, {len(frozen)} frozen. "
       f"Change per step: median {np.median(whole):.2f}, largest {whole.max():.2f} (0-255)")
 sys.exit(1 if found or frozen else 0)

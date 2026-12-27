@@ -16,7 +16,10 @@ folder = a.film / "frames" / ("preview" if a.preview else "final")
 frames = sorted(folder.glob("f_*.png"))
 if not frames:
     sys.exit(f"No frames in {folder}")
-fps = json.loads((folder / "render.json").read_text())["fps"]
+info = json.loads((folder / "render.json").read_text())
+fps = info["fps"]
+if len(frames) < info["total"]:
+    print(f"Warning: only {len(frames)} of {info['total']} frames are rendered; the sheet has gaps in time")
 
 COLS, ROWS, WIDTH, GAP, LABEL = 5, 3, 640, 12, 30
 count = min(COLS * ROWS, len(frames))

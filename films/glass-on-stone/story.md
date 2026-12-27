@@ -8,12 +8,13 @@
 
 | Screen | Real time | What we see | What we hear |
 |---|---|---|---|
-| 0.0-0.9 | -250 to -140 ms | Empty stone floor. Camera locked off, low | Silence |
-| 0.9-1.3 | -140 to -90 ms | The warning: a shadow slides in over the stone from the right | A faint breath of air |
-| 1.3-2.0 | -90 to 0 ms | The glass drops into frame, leaning | Still nearly silent |
+| 0.0-0.8 | -250 to -156 ms | Empty stone floor. Camera locked off | Silence |
+| 0.8-1.2 | -156 to -104 ms | The warning: a shadow slides in over the stone from the right | A faint breath of air |
+| 1.2-2.0 | -104 to 0 ms | The glass drops into frame, leaning; it and its shadow close in on each other | Still nearly silent |
 | 2.0 | 0 | The rim of the base hits the stone | The hit |
-| 2.0-3.0 | 0 to 125 ms | Small pieces shoot out, the big wall still falls and breaks again | Bright shatter, slowed |
-| 3.0-6.0 | 125 to 500 ms | Pieces fly, land, bounce and spin; the heavy base rolls on slowly | Single ticks, one for each landing |
+| 2.0-3.0 | 0 to 125 ms | Small pieces shoot out, the big wall tips over its broken end | Bright shatter, slowed |
+| 3.0-4.4 | 125 to 300 ms | The wall stands up, topples and breaks a second time | Second, lower break |
+| 4.4-6.0 | 300 to 500 ms | Shards fly, land and rock | Single ticks, one for each landing |
 
 ## Real size and weight
 
@@ -25,7 +26,7 @@
 | Energy to open a crack | 7.9 J/m2 | from toughness 0.75 MPa m^0.5 and stiffness 71 GPa |
 | Drop | 0.75 m table, 3.84 m/s at the hit, 1.26 J | free fall |
 | Friction, glass on stone | 0.40 | sliding value for glass on glass; no source for glass on stone found |
-| Bounce (restitution) | 0.60 | my assumption for shards; solid balls bounce higher |
+| Bounce (restitution) | 0.75 | my assumption for shards; no measurement for shards found |
 
 ## Solver
 
@@ -45,4 +46,14 @@ Final look: not measured, it does not exist yet.
 
 ## What looks fake
 
-See the review below.
+### Rough version, seen by a fresh reviewer
+
+- Fixed: the hero shell left the frame; the shadow was there from the first frame.
+- Checked in the data: no piece overlaps another by more than 40% of the glass thickness in 41 saved moments, 0.19 mm at most into the floor, nothing shakes at rest.
+- Open: the corner crumbles while the upper wall stays whole. Real glass sends long cracks up the wall. The bonds need long, running cracks and finer pieces.
+- Open: the last second is weak, most of the pile has settled.
+- Open: the debris lies in a narrow strip.
+
+### Bug found by the speed table
+
+In the first run whole walls collided with themselves and lost their energy, so big pieces stopped at 4.4 s. Fixed in solver.c.

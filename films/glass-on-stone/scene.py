@@ -1,5 +1,5 @@
 """Rough clay version. Reads the saved simulation; holds no motion itself."""
-import ctypes, math, subprocess, sys
+import ctypes, math, os, subprocess, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -10,7 +10,8 @@ import motion
 from cache import Cache
 
 FPS, DURATION, SIZE = 60, motion.DURATION, (1080, 1350)
-TO_LIGHT = np.array([-0.80, 0.25, 0.62]) / np.linalg.norm([-0.80, 0.25, 0.62])   # one light, from the left
+# one light, from the left and steep: a low light would bring the shadow into frame after the glass, too late to warn
+TO_LIGHT = np.array([-0.62, 0.13, 0.79]) / np.linalg.norm([-0.62, 0.13, 0.79])
 
 
 def setup(quality):
@@ -18,7 +19,8 @@ def setup(quality):
     sim = Cache()
     so = HERE / "sim" / "build" / "clay.so"
     so.parent.mkdir(exist_ok=True)
-    subprocess.run(["gcc", "-O3", "-march=native", "-ffast-math", "-shared", "-fPIC", str(HERE / "clay.c"), "-o", str(so), "-lm"], check=True)
+    subprocess.run(["gcc", "-O3", "-march=native", "-ffast-math", "-shared", "-fPIC", str(HERE / "clay.c"), "-o", f"{so}.{os.getpid()}", "-lm"], check=True)
+    os.replace(f"{so}.{os.getpid()}", so)      # several renders may start at once
     lib = ctypes.CDLL(str(so))
     k = 2 if quality == "preview" else 1
     SS = 2
