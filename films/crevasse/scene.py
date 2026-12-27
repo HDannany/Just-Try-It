@@ -125,7 +125,7 @@ class Mat:
             self.put(self.bsdf.inputs[name.replace("_", " ")], v)
         return self
 
-    def stitched(self, dist, along, thread=.0007, off=.0042, dash=.0042):
+    def stitched(self, dist, along, thread=.0004, off=.0030, dash=.0032):
         """A sewn seam at distance `dist` (m): returns height (0-1 around a middle) and where the thread shows."""
         groove = self.step(dist, 0, .0016, -1.0, 0.0)
         swell = self.step(self.math("ABSOLUTE", self.math("SUBTRACT", dist, off * .55)), 0, off * .6, .7, 0.0)
@@ -157,6 +157,9 @@ def glacier():
     n1 = m.noise(m.coord(1.0), 1.3, 5)
     up = m.node("ShaderNodeSeparateXYZ"); m.put(up.inputs[0], m.node("ShaderNodeNewGeometry").outputs["Normal"])
     ledge = m.step(m.math("ADD", up.outputs[2], m.math("MULTIPLY", n1, .35)), .78, .95)
+    # snow hangs down into the ice in uneven tongues
+    ragged = m.math("MULTIPLY", m.math("SUBTRACT", m.noise(m.coord((1, 1, .6)), 2.6, 9, .68), .5), 2.6)
+    snow = m.step(m.math("ADD", snow, m.math("MULTIPLY", ragged, m.step(depth, .15, .5))), .22, .78)
     ice = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, snow), m.math("SUBTRACT", 1.0, m.math("MULTIPLY", ledge, m.step(depth, 1.0, 3.2, .8, 0.0))), clamp=True)
     white = m.mix(.35, (.87, .885, .90), m.image(A / "snow_02" / "Diffuse.jpg", p2, True))
     band = m.noise(m.coord((.8, .8, 4.2)), .9, 9, .66)
@@ -165,19 +168,27 @@ def glacier():
     blue = m.mix(deep, (.60, .74, .80), (.035, .115, .17))
     blue = m.mix(m.step(band, .48, .80, 0, .34), blue, (.66, .83, .90))          # bubbly white ice
     blue = m.mix(m.step(band, .30, .46, .40, 0), blue, (.16, .30, .36))           # clear dark layers
-    streak = m.noise(m.coord((1.6, 1.6, 26)), 1.2, 6, .6)                     # thin layers, one for every winter
-    blue = m.mix(m.step(streak, .50, .64, 0, .45), blue, (.70, .86, .92)); blue = m.mix(m.step(streak, .34, .46, .40, 0), blue, (.07, .20, .27))
+    streak = m.noise(m.coord((.9, .9, 5.0)), 1.1, 7, .62)                     # layers, one for every winter
+    blue = m.mix(m.step(streak, .52, .74, 0, .40), blue, (.70, .86, .92)); blue = m.mix(m.step(streak, .26, .44, .38, 0), blue, (.07, .20, .27))
     blue = m.mix(.03, blue, col, "MULTIPLY")
     h = m.image(A / "snow_02" / "Displacement.jpg", p2)
     grain = m.noise(m.coord(1.0), 620, 3, .75)
-    hi = m.noise(m.coord((3, 3, 11)), 1.6, 9, .62)
-    b = m.bump(m.mix(ice, h, hi), .040, .9)
+    # broken faces: a scanned rock face at two sizes stands in for fractured ice, with soft noise in between
+    rock = lambda k: m.image(A / "rock_face_03" / "Displacement.jpg", m.coord(k))
+    b = m.bump(m.math("MULTIPLY", rock(1 / 3.1), ice), .16, .8)
+    b = m.bump(m.math("MULTIPLY", rock(1 / 1.05), ice), .040, .7, b)
+    # crumbly snow: lumps the size of a fist down to a pea where the snow is broken off, flat where wind has packed it
+    broken = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, ice), m.step(depth, .02, .20, .15, 1.0))
+    b = m.bump(m.math("MULTIPLY", m.noise(m.coord(1.0), 16, 8, .72), broken), .085, .9, b)
+    b = m.bump(m.math("MULTIPLY", h, m.math("SUBTRACT", 1.0, ice)), .040, .9, b)
     b = m.bump(m.math("MULTIPLY", grain, m.math("SUBTRACT", 1.0, ice)), .0016, 1.0, b)
     m.set(Base_Color=m.mix(ice, white, blue), Normal=b, Specular_IOR_Level=m.mix(ice, (.25,) * 3, (.5,) * 3),
           Roughness=m.mix(ice, (.62,) * 3, (.24,) * 3))
     # light that has travelled through the ice: strongest near the top, gone a few meters down
     glow = m.math("MULTIPLY", ice, m.math("ADD", m.step(depth, .3, 5.0, .018, 0.0), m.math("MULTIPLY", m.step(band, .45, .70), m.step(depth, .4, 4.0, .045, 0.0))))
-    m.set(Emission_Color=(.22, .58, .78), Emission_Strength=glow)
+    soak = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, ice), m.math("MULTIPLY", m.step(depth, .01, .15), m.step(depth, .2, 1.6, .075, .03)))      # sunlight soaked through the snow edge
+    soak = m.math("MULTIPLY", soak, m.math("MULTIPLY", m.step(m.noise(m.coord((1, 1, 1.8)), 7, 9, .74), .36, .64, .15, 1.7), m.step(m.noise(m.coord((.5, .5, 9)), 1.6, 5, .6), .36, .62, .5, 1.4)))
+    m.set(Emission_Color=m.mix(ice, (.66, .80, .95), (.22, .58, .78)), Emission_Strength=m.math("ADD", glow, soak))
     return m.haze(9000, HAZE).m
 
 
@@ -193,16 +204,16 @@ def far_ground():
     b = m.bump(m.image(A / "rock_face_03" / "Displacement.jpg", m.coord(1 / 70)), 6.0, .8)
     b = m.bump(m.noise(m.coord(1.0), .025, 9, .62), 14.0, .55, b)
     m.set(Base_Color=m.mix(mask, s, r), Roughness=.75, Normal=b, Specular_IOR_Level=.2)
-    return m.haze(16000, HAZE).m
+    return m.haze(8800, HAZE).m
 
 
 def metal():
     m = Mat("aluminium")
     v = m.coord(1.0)
     scratch = m.noise(m.coord((40, 3, 40)), 6, 6, .7)
-    frost = m.step(m.math("ADD", m.noise(v, 45, 5), m.math("MULTIPLY", m.noise(v, 5, 3), .8)), .88, 1.02)
+    frost = m.step(m.math("ADD", m.noise(v, 60, 6, .7), m.math("MULTIPLY", m.noise(v, 7, 3), 1.7)), 1.36, 1.44)
     up = m.node("ShaderNodeSeparateXYZ"); m.put(up.inputs[0], m.node("ShaderNodeNewGeometry").outputs["Normal"])
-    frost = m.math("MULTIPLY", frost, m.step(up.outputs[2], .1, .6))
+    frost = m.math("MULTIPLY", frost, m.step(up.outputs[2], .55, .9))
     m.set(Base_Color=m.mix(frost, (.52, .53, .54), (.85, .87, .90)), Metallic=m.math("SUBTRACT", 1.0, frost),
           Roughness=m.mix(frost, m.mix(scratch, (.26,) * 3, (.55,) * 3), (.7,) * 3), Normal=m.bump(m.math("ADD", scratch, m.math("MULTIPLY", frost, 3.0)), .0012, .6))
     return m.m
@@ -230,7 +241,7 @@ def leather():
     grain = m.math("ADD", pore.outputs["Distance"], m.math("MULTIPLY", m.noise(m.coord(1.0, "rest"), 150, 5, .6), 2.0))
     c = m.image(A / "brown_leather" / "Diffuse.jpg", p, True)
     worn = m.noise(m.coord(1.0, "rest"), 38, 5, .65)
-    tan = m.mix(m.step(worn, .38, .66), (.13, .062, .016), (.44, .225, .048))
+    tan = m.mix(m.step(worn, .38, .66), (.20, .105, .032), (.40, .215, .062))
     tan = m.mix(.35, tan, m.mix(1.0, tan, m.mix(0.0, c, c), "OVERLAY"))
     knit = m.noise(m.coord(1.0, "rest"), 900, 2)
     cloth = m.mix(m.step(worn, .45, .75), (.006, .0065, .008), (.020, .021, .025))
@@ -264,12 +275,12 @@ def shell(name="shell", col=(.0030, .0036, .005), size=.045):
     wave = m.math("ADD", w, m.math("MULTIPLY", m.math("SINE", m.math("MULTIPLY", u, 20)), .012))
     side = m.math("PINGPONG", m.math("ADD", u, .035), .0573)
     cross = m.math("ABSOLUTE", m.math("SUBTRACT", wave, .17))
-    h1, t1 = m.stitched(side, w); h2, t2 = m.stitched(cross, u)
+    h1, t1 = m.stitched(side, w); h2, _ = m.stitched(cross, u)
     strap = m.math("MULTIPLY", m.step(w, .0145, .016), m.step(w, .042, .0435, 1.0, 0.0))
     patch = m.math("MULTIPLY", m.step(m.math("PINGPONG", m.math("ADD", u, .035), .1146), .0573, .0580), m.step(wave, .170, .1705))
     base = m.mix(m.math("MULTIPLY", patch, .55), base, tuple(c * 3.2 + .004 for c in col))
     base = m.mix(strap, base, (.014, .015, .018))
-    base = m.mix(m.math("MULTIPLY", m.math("MAXIMUM", t1, t2), .7), base, (.075, .075, .078))
+    base = m.mix(m.math("MULTIPLY", t1, .6), base, (.040, .040, .042))
     seams = m.bump(m.math("ADD", m.math("ADD", h1, h2), m.math("MULTIPLY", strap, 2.0)), .0013, .9, m.bump(crease.outputs[0], .0025, .30))
     m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), base, (.8, .83, .87)),
           Roughness=.72, Normal=m.bump(weave, .0003, .5, seams), Specular_IOR_Level=.14, Sheen_Weight=.02)

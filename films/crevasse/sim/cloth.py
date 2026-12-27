@@ -49,7 +49,7 @@ def run(length, squeeze, limb, cloth, around, rows, frames=60, seed=1):
     c = o.modifiers.new("cloth", "CLOTH")
     q = c.settings
     q.vertex_group_mass = "pin"; q.mass = .25; q.quality = 6
-    q.tension_stiffness = q.compression_stiffness = 25; q.shear_stiffness = 12; q.bending_stiffness = 14
+    q.tension_stiffness = q.compression_stiffness = 25; q.shear_stiffness = 12; q.bending_stiffness = 4
     q.air_damping = 2
     c.collision_settings.use_self_collision = True
     c.collision_settings.self_distance_min = .002; c.collision_settings.distance_min = .002
@@ -66,8 +66,8 @@ if __name__ == "__main__":
     # each limb runs on its own: python sim/cloth.py sleeve & python sim/cloth.py leg
     import sys
     data = {}
-    todo = dict(sleeve=(.27, 1.24, (.036, .048), (.052, .072), 60, 60),
-                        leg=(.86, 1.14, (.050, .080), (.074, .115), 64, 80))
+    todo = dict(sleeve=(.27, 1.42, (.036, .048), (.052, .072), 60, 60),
+                        leg=(.86, 1.30, (.050, .080), (.074, .115), 64, 80))
     for name, a in ((k, v) for k, v in todo.items() if len(sys.argv) < 2 or k in sys.argv[1:]):
         v, f, r = run(*a)
         data |= {name + "_v": v, name + "_f": f.astype(np.int32), name + "_r": r}

@@ -17,7 +17,7 @@ AXIS_Z = .055                                              # the ladder twists a
 
 # events, seconds; sound.py reads these
 LEFT_LANDS, RIGHT_LIFTS, RIGHT_LANDS = .45, .85, 1.45
-SLIPS, DROPS, CAUGHT = 1.72, 1.84, 2.12
+SLIPS, DROPS, CAUGHT = 1.72, 1.80, 2.06
 PULLS, PLANTED, LOOKS_UP, LEFT_LIFTS = 3.10, 4.05, 4.15, 4.42
 
 
@@ -47,8 +47,8 @@ def ring(t, start, size, hertz, fade):
 # ---- feet: heel y, z, pitch (toes up is positive)
 R = RUNG_TOP
 _right = track((-.2, heel(7), R, 0), (.62, heel(7), R, 0), (.78, heel(7) + .02, R + .035, -12), (1.05, heel(9) - .02, R + .17, -10), (1.30, heel(11) - .05, R + .09, 14),
-               (RIGHT_LANDS, heel(11), R, 2), (1.50, heel(11), R, 0), (1.64, heel(11), R, 0), (SLIPS, heel(11) + .012, R, 0), (1.80, heel(11) + .13, R - .005, 8), (DROPS + .03, heel(11) + .225, R - .05, 30),
-               (2.00, 3.610, -.13, 34), (2.16, 3.625, -.225, 16), (2.29, 3.665, -.20, -2), (2.51, 3.615, -.225, 12), (2.75, 3.64, -.215, 4), (2.95, 3.625, -.22, 9), (PULLS, 3.625, -.215, 10),
+               (RIGHT_LANDS, heel(11), R, 2), (1.50, heel(11), R, 0), (1.64, heel(11), R, 0), (SLIPS, heel(11) + .012, R, 0), (1.78, heel(11) + .14, R - .005, 8), (1.83, heel(11) + .235, R - .05, 30),
+               (1.95, 3.600, -.12, 34), (2.09, 3.620, -.235, 16), (2.24, 3.665, -.20, -2), (2.51, 3.615, -.225, 12), (2.75, 3.64, -.215, 4), (2.95, 3.625, -.22, 9), (PULLS, 3.625, -.215, 10),
                (3.42, 3.61, -.12, 32), (3.62, 3.60, .06, 34), (3.80, 3.46, .19, 16), (3.95, heel(11) + .02, .13, 4), (PLANTED, heel(11), R, 0), (6, heel(11), R, 0))
 _left = track((-.2, heel(6), R + .15, -8), (0, heel(7) - .10, R + .16, -4), (.25, heel(9) - .16, R + .11, 12), (LEFT_LANDS, heel(9), R, 2), (.55, heel(9), R, 0), (LEFT_LIFTS, heel(9), R, 0),
               (4.58, heel(9) + .03, R + .04, -14), (4.85, heel(11) - .03, R + .17, -10), (5.10, heel(13) - .08, R + .11, 12), (5.3, heel(13), R, 0))
@@ -73,8 +73,8 @@ def _drop_curve():
     for i in range(6000 * 4):
         if i % 10 == 0:
             out.append(x / .39)
-        rope = 0.0 if x < .24 else 8.2 / .15 * (x - .24) + 7.0 * max(v, -9)
-        soft = min(i * dt / .05, 1)                                              # the foot does not lose its hold in an instant
+        rope = 0.0 if x < .24 else 8.2 / .15 * (x - .24) + 4.6 * v
+        soft = min(i * dt / .03, 1)                                              # the foot does not lose its hold in an instant
         v += (8.2 * soft - rope) * dt; x += v * dt
     return np.array(out)
 
@@ -84,11 +84,11 @@ _DROP = _drop_curve()
 
 def fall(t):
     """0 while I stand, 1 while I hang in the ropes."""
-    q = max(t - SLIPS - .05, 0) * 600
+    q = max(t - SLIPS - .03, 0) * 600
     return float(np.interp(q, np.arange(len(_DROP)), _DROP)) * (1 - float(_rise(t)[0]))
 
 
-_rise = track((3.05, 0), (PULLS + .15, .04), (3.45, .42), (3.62, .50), (3.95, .93), (4.25, 1.0))
+_rise = track((3.05, 0), (PULLS + .15, .04), (3.38, .46), (3.60, .50), (3.84, .94), (4.10, 1.0))
 
 
 def step_bob(t):
@@ -110,7 +110,7 @@ def shake(t):
 
 def breath(t):
     """Two hard breaths while I hang there."""
-    return .010 * np.sin(2 * np.pi * 1.05 * (t - 2.35)) * np.clip((t - 2.35) / .3, 0, 1) * np.clip((4.0 - t) / .5, 0, 1)
+    return .015 * np.sin(2 * np.pi * 1.05 * (t - 2.35)) * np.clip((t - 2.35) / .3, 0, 1) * np.clip((4.0 - t) / .5, 0, 1)
 
 
 def head(t):
@@ -119,14 +119,14 @@ def head(t):
     z = 1.50 - .39 * s + step_bob(t) + breath(t)
     pitch, yaw = _look(t)
     j = shake(t)
-    jolt = ring(t, CAUGHT - .04, 2.4, 5.5, 7.0)
-    return np.array([float(_eye_x(t)[0]), float(_eye_y(t)[0]), z]), yaw + j[0], pitch + j[1] + jolt, float(_roll(t)[0]) + j[2] - .6 * jolt
+    jolt = ring(t, CAUGHT - .05, 4.2, 4.6, 5.5) - ring(t, SLIPS + .02, 2.0, 3.0, 7.0)
+    return np.array([float(_eye_x(t)[0]), float(_eye_y(t)[0]), z]), yaw + j[0], pitch + j[1] + jolt, float(_roll(t)[0]) + j[2] - .7 * jolt
 
 
 def ladder(t):
     """The ladder's sag (m) and twist (degrees) under me."""
-    sag = -.010 + ring(t, LEFT_LANDS, .004, 4.2, 6) + ring(t, RIGHT_LANDS, .004, 4.2, 6) - ring(t, DROPS, .010, 3.6, 3.2) - ring(t, PLANTED, .005, 4.2, 6)
-    twist = .25 * np.sin(2 * np.pi * .55 * t) + ring(t, DROPS, 2.0, 2.1, 1.7) + ring(t, PLANTED, .5, 2.6, 4)
+    sag = -.010 + ring(t, LEFT_LANDS, .004, 4.2, 6) + ring(t, RIGHT_LANDS, .004, 4.2, 6) - ring(t, DROPS, .017, 3.4, 2.4) - ring(t, PLANTED, .005, 4.2, 6)
+    twist = .25 * np.sin(2 * np.pi * .55 * t) + ring(t, DROPS, 3.0, 1.9, 1.3) + ring(t, PLANTED, .5, 2.6, 4)
     return sag, twist
 
 
@@ -157,16 +157,17 @@ def pose(t):
     s = fall(t)
     eye, *look = head(t)
     load = np.clip(s, 0, 1.3)
+    sit = fall(t + .035); sit = sit if sit < .7 else .7 + .3 * np.tanh((sit - .7) / .3)      # the hips drop first and stop softer
     p = dict(eye=eye, look=look, feet={}, knees={}, hips={}, hands={}, hold={}, open={}, reach={}, load=load, pluck={}, sag=.035 - .026 * min(load, 1))
     for side, f in ((1, _right(t)), (-1, _left(t))):
         y, z, pitch = f
         spread = .092 + (.012 * min(load, 1) if side > 0 else 0)
         foot = on_ladder((side * spread, y, z), t)
         p["feet"][side] = foot, -5 * side, pitch - 0.0
-        hip = np.array([side * .10 + .5 * eye[0], eye[1] - .11 + .19 * s, eye[2] - .61 - .05 * s])
+        hip = np.array([side * .10 + .5 * eye[0], _eye_y(t)[0] - .11 + .16 * sit, .89 + step_bob(t) + breath(t) - .455 * sit])
         a = np.radians(pitch)
         ankle = foot + np.array([0, .080 * np.cos(a) - .24 * np.sin(a), .080 * np.sin(a) + .24 * np.cos(a)])      # top of the boot
-        pole = (side * (.18 + (.10 * min(load, 1) if side < 0 else -.05 * min(load, 1))), 1.0, .35)
+        pole = (side * (.18 + (.02 * min(load, 1) if side < 0 else -.05 * min(load, 1))), 1.0, .35)
         p["knees"][side], k = two_bones(hip, ankle, THIGH, SHIN - .10, pole)
         p["hips"][side] = hip; p["reach"]["leg", side] = k
     for side, (h, o) in {1: (_hand_r, _open_r), -1: (_hand_l, _open_l)}.items():
@@ -182,8 +183,8 @@ def pose(t):
         p["hands"][side] = point, elbow, shoulder
         # direction of the rope inside the fist: thumb up, wrist in line with the forearm, rope bending over the fist
         F = (elbow - point) / np.linalg.norm(elbow - point)
-        d = np.array(STAKES[side]) - point; d = d / np.linalg.norm(d) + np.array([0, 0, .8])
-        d = d - .93 * F * (F @ d)
+        d = np.array(STAKES[side]) - point; d = d / np.linalg.norm(d) + np.array([0, 0, .60])
+        d = d - .88 * F * (F @ d)
         p["hold"][side] = d / np.linalg.norm(d)
         p["open"][side] = float(o(t)[0]); p["reach"]["arm", side] = k
         p["pluck"][side] = ring(t, CAUGHT - .10, .022, 7.5 + side * .6, 5)
@@ -194,7 +195,7 @@ def pose(t):
 def crumbs(t, n=230):
     """Position, radius and turn of every piece of snow. A piece waits out of sight until it breaks loose."""
     rng = np.random.default_rng(3)
-    born = np.where(rng.random(n) < .72, SLIPS + .02 + .34 * rng.random(n) ** 1.4, np.where(rng.random(n) < .5, RIGHT_LANDS + .02 * rng.random(n), 3.55 + .5 * rng.random(n)))
+    born = np.where(rng.random(n) < .84, SLIPS + .02 + .34 * rng.random(n) ** 1.4, np.where(rng.random(n) < .25, RIGHT_LANDS + .02 * rng.random(n), 3.55 + .5 * rng.random(n)))
     r = .0025 + .017 * rng.random(n) ** 4.5
     x = rng.uniform(-.17, .21, n); x[born > 3] = rng.uniform(0, .2, (born > 3).sum())
     p0 = np.stack([x, rung(11) + rng.normal(0, .020, n) + (born > SLIPS) * rng.uniform(-.02, .16, n), np.full(n, R - .005) + rng.uniform(0, .02, n)], 1)
@@ -209,12 +210,12 @@ def crumbs(t, n=230):
 
 
 # ---- the team waits beyond the gap; each has a place, a turn, a size and a jacket
-TEAM = [dict(at=(-1.25, 16.7), turn=8, size=1.05, color="red"),
-        dict(at=(.35, 17.3), turn=-4, size=1.02, color="blue"),
-        dict(at=(1.55, 16.6), turn=-14, size=1.07, color="mustard")]
+TEAM = [dict(at=(-1.75, 16.1), turn=34, size=1.05, color="red"),
+        dict(at=(-.15, 18.0), turn=-9, size=1.02, color="blue"),
+        dict(at=(1.05, 17.0), turn=-52, size=1.07, color="mustard")]
 WAVER = 1
 
 
 def wave(t):
     """Sideways swing of the waving forearm, meters."""
-    return .13 * np.sin(2 * np.pi * 1.25 * t)
+    return .19 * np.sin(2 * np.pi * 1.4 * t)

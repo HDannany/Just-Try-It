@@ -122,7 +122,7 @@ def ground(x, y):
     sast = 0.030 * ridged(x * .9 + .5 * y, y * 2.6 - .4 * x, octaves=3) * smooth(fbm(x * .3, y * .3 + 9), -.2, .35)
     p = path_mask(x, y)
     fine = 0.012 * scan("snow_02", 2.0)(x, y)
-    lumps = p * (0.045 * fbm(x * 4, y * 4, octaves=4) + 0.040 * np.abs(noise(x * 9, y * 9)) + .018 * np.abs(noise(x * 21, y * 21)) - 0.06)
+    lumps = p * (0.045 * fbm(x * 4, y * 4, octaves=4) + 0.016 * np.abs(noise(x * 9, y * 9)) + .010 * np.abs(noise(x * 21, y * 21)) - 0.06)
     crust = .012 * np.abs(fbm(x * 7, y * 7, 2.0, octaves=4)) + .010 * ridged(x * 1.6 + y, y * 5 - x, octaves=4) * smooth(noise(x * .5, y * .5, 4), -.3, .3)
     z = base + (drift + sast) * (1 - .8 * p) * smooth(r, .8, 3) + fine + lumps + crust
     # the ladder lies in a trodden trench
@@ -182,7 +182,7 @@ def wall(x, d, far):
     # old snow breaks in thin layers and small lumps
     q = d * 11 + .9 * noise(x * 1.1, d * .8, k + 4)
     c3, e3 = chunks(x * 9 + 2 * noise(x * 3, d * 3, k), d * 12, 90 + int(k))
-    crumb = crumb + (.045 * noise(q, np.floor(x * 1.7) * 0 + 3.3, k + 6) + .030 * c3 - .018 * (1 - smooth(e3, 0, .16)) + .035 * fbm(x * 17, d * 21, k + 8, octaves=3)) * smooth(d, .05, .22)
+    crumb = crumb + (.060 * noise(q, x * .6, k + 6) + .075 * c3 - .045 * (1 - smooth(e3, 0, .16)) + .070 * fbm(x * 11, d * 14, k + 8, octaves=4) + .16 * fbm(x * 3.1, d * 3.6, k + 7, octaves=3)) * smooth(d, .05, .22)
     return lean - .34 * smooth(d, layer * .7, layer * 1.4) + ice * (1 - snow) + crumb * snow, snow
 
 
