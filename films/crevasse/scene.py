@@ -393,7 +393,7 @@ def me(p):
         M = np.array(foot_frame(foot)); w = lambda v: v @ M[:3, :3].T + M[:3, 3]
         for name, mat in (("boot", "boot"), ("laces", "lace"), ("crampon", "steel"), ("straps", "strap")):
             v, f, r = shape(name); add(name, w(v), f, r, mat)
-        ankle, top = w(np.array([0, .085, .145])), w(np.array([0, .080, .24]))
+        ankle, top = w(np.array([0, .078, .205])), w(np.array([0, .076, .27]))
         knee, hip = np.array(p["knees"][s]), np.array(p["hips"][s])
         fwd, thigh = M[:3, 1], hip - knee
         # shin and thigh are two tubes, so that the knee can fold
