@@ -574,6 +574,7 @@ def render(t, path):
         px[..., :3] += k * cv2.GaussianBlur(hot, (0, 0), sigma * w) * (1 + 40 * sigma)
     im.pixels.foreach_set(px.ravel())
     s.render.image_settings.file_format = "PNG"
+    s.render.image_settings.color_mode, s.render.image_settings.color_depth = "RGB", "8"
     im.save_render(path, scene=s)
     bpy.data.images.remove(im)
     if not os.environ.get("RAW"):
