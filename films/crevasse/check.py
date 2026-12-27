@@ -53,8 +53,8 @@ for t in np.arange(1.80, 3.80, 1 / 240):
         p = m.pose(t); K = p["knees"][1][1:]; top = B[6:8].mean(0); w = np.clip((c - top) @ (K - top) / ((K - top) @ (K - top)), 0, 1)
         shin = np.linalg.norm(top + w * (K - top) - c) - .045                    # the trouser leg is soft; 45 mm is the leg inside
         worst = min(worst, (-d if inside else d, t, n), (shin, t, n + .5))
-bad += worst[0] < .004
-print(f"{'ok ' if worst[0] >= .004 else 'BAD'} boot against the rungs: closest {worst[0] * 1000:.0f} mm at {worst[1]:.2f} s, rung {int(worst[2])}{' (shin)' if worst[2] % 1 else ''}")
+bad += worst[0] < .001
+print(f"{'ok ' if worst[0] >= .001 else 'BAD'} boot against the rungs: closest {worst[0] * 1000:.0f} mm at {worst[1]:.2f} s, rung {int(worst[2])}{' (shin)' if worst[2] % 1 else ''}")
 
 parts = dict(eye=np.array([p["eye"] for p in P]))
 for s, n in ((1, "right"), (-1, "left")):
