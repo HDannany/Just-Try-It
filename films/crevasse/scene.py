@@ -338,6 +338,8 @@ def me(p):
         d = stake - point; d /= np.linalg.norm(d)
         # the rope sags a little ahead of the hand and falls away behind it
         hold = d + np.array([0, 0, p.get("lift", 0.0)]); hold /= np.linalg.norm(hold)      # direction of the rope inside the fist
+        if "lift" in p:                                       # under load the wrist stays straight and the rope bends over the fist
+            F = (elbow - point) / np.linalg.norm(elbow - point); hold -= F * (F @ hold); hold /= np.linalg.norm(hold)
         t = np.linspace(0, 1, 240)[:, None]
         front = point + hold * .055
         ahead = front + (stake - front) * t; ahead[:, 2] -= (p.get("sag", .035) * 4 * t * (1 - t))[:, 0]
@@ -354,7 +356,7 @@ def me(p):
         rv, rf, rr = body.pipe(line, .0056, 14); put("rope", rv, rf, rr, "rope")
         v, f, wrist, axis = body.seat(v, f, s, point, hold, elbow)
         put("glove", v, f, r, "glove", 1, black=black)
-        P = body.bezier([wrist - axis * .006, wrist + axis * .07, elbow, elbow + (shoulder - elbow) * .5], 24)
+        P = body.bezier([wrist - axis * .006, wrist + axis * .07, elbow, shoulder] + ([shoulder + (-s * .05, -.30, .0)] if "lift" in p else []), 24)
         v, f, r = body.limb_cloth("sleeve", P, (0, 0, 1)); put("sleeve", v, f, r, "cloth", 2)
 
 

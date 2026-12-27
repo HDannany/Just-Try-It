@@ -13,7 +13,7 @@ Read on 2026-12-27.
 | Ice003 | faint veins in the ice | ambientCG, ambientcg.com/a/Ice003 | CC0 |
 | Fabric086 | weave of jackets, trousers, boots | ambientCG, ambientcg.com/a/Fabric086 | CC0 |
 | Snow014, Rope001 | downloaded, not used so far | ambientCG | CC0 |
-| body | hand and body shape (Human Base Meshes 1.4.1) | Blender Studio, blender.org/download/demo-files | to be confirmed on the page, expected CC0 |
+| body | hand and body shape (Human Base Meshes 1.4.1) | Blender Studio, blender.org/download/demo-files | CC0 according to CG Channel (cgchannel.com, 28 June 2023); the file itself carries no license text |
 | dem | shape of the mountain and glacier around the crevasse: Mount Baker, tile n49w122, 1/3 arc second | USGS National Map, 3DEP | public domain (US government) |
 
 Made in code, no source file: crevasse walls, ice towers, ladder, ropes, boots, crampons, helmets, goggles, straps.
