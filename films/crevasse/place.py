@@ -179,6 +179,10 @@ def wall(x, d, far):
     c2, e2 = chunks(u * 2.7, w * 2.3, 40 + int(k))
     ice = ice + (.24 * c1 + .09 * c2 - .07 * (1 - smooth(e1, 0, .10))) * smooth(d, .5, 1.4)
     crumb = .20 * fbm(x * 1.5, d * 1.8, k + 1, octaves=3) + .06 * np.abs(fbm(x * 6, d * 6, k + 2, octaves=4))
+    # old snow breaks in thin layers and small lumps
+    q = d * 11 + .9 * noise(x * 1.1, d * .8, k + 4)
+    c3, e3 = chunks(x * 9 + 2 * noise(x * 3, d * 3, k), d * 12, 90 + int(k))
+    crumb = crumb + (.045 * noise(q, np.floor(x * 1.7) * 0 + 3.3, k + 6) + .030 * c3 - .018 * (1 - smooth(e3, 0, .16)) + .035 * fbm(x * 17, d * 21, k + 8, octaves=3)) * smooth(d, .05, .22)
     return lean - .34 * smooth(d, layer * .7, layer * 1.4) + ice * (1 - snow) + crumb * snow, snow
 
 

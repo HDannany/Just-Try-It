@@ -14,6 +14,8 @@ A = place.A
 SUN_LEFT = 60.0                 # degrees the sun stands left of straight ahead; chosen for the picture, not from the calendar
 SUN_UP = 11.0                  # height above the horizon
 EXPOSURE = 0.05
+SHUTTER = .5                    # part of a frame the shutter is open (180 degrees)
+FRAME = 10                      # Blender's own frame number; every frame of the film is drawn as this one
 SUN, SKY = 11.0, 0.50
 
 
@@ -125,6 +127,7 @@ class Mat:
 
     def haze(self, length, color):
         """Air between the camera and far things."""
+        self.m.cycles.emission_sampling = "NONE"      # haze must not turn every snow triangle into a lamp
         d = self.node("ShaderNodeCameraData").outputs["View Distance"]
         f = self.math("SUBTRACT", 1.0, self.math("EXPONENT", self.math("DIVIDE", d, -length)))
         e = self.node("ShaderNodeEmission"); self.put(e.inputs[0], color)
@@ -161,6 +164,9 @@ def glacier():
     b = m.bump(m.math("MULTIPLY", grain, m.math("SUBTRACT", 1.0, ice)), .0016, 1.0, b)
     m.set(Base_Color=m.mix(ice, white, blue), Normal=b, Specular_IOR_Level=m.mix(ice, (.25,) * 3, (.5,) * 3),
           Roughness=m.mix(ice, (.62,) * 3, (.24,) * 3))
+    # light that has travelled through the ice: strongest near the top, gone a few meters down
+    glow = m.math("MULTIPLY", ice, m.math("ADD", m.step(depth, .3, 5.0, .018, 0.0), m.math("MULTIPLY", m.step(band, .45, .70), m.step(depth, .4, 4.0, .045, 0.0))))
+    m.set(Emission_Color=(.22, .58, .78), Emission_Strength=glow)
     return m.haze(9000, HAZE).m
 
 
@@ -307,13 +313,24 @@ def materials():
 made = []
 
 
-def put(name, v, f, rest, mat, smooth_level=0, **attrs):
+def put(name, v, f, rest, mat, smooth_level=0, end=None, **attrs):
+    """Draw a part. `end` holds its points when the shutter closes; Cycles blurs in between."""
     o = mesh(name, v, f, (("rest", rest), *attrs.items()))
-    o.data.materials.append(MATS[mat])
+    o.data.materials.append(MATS.get(mat) or bpy.data.materials[mat])
     if smooth_level:
         md = o.modifiers.new("s", "SUBSURF"); md.levels = md.render_levels = smooth_level
+    if end is not None:
+        o.shape_key_add(name="open"); k = o.shape_key_add(name="close")
+        k.data.foreach_set("co", np.asarray(end, np.float32).ravel())
+        for value, frame in ((0, FRAME - SHUTTER / 2), (1, FRAME + SHUTTER / 2)):
+            k.value = value; k.keyframe_insert("value", frame=frame)
     made.append(o)
     return o
+
+
+def put_moving(parts_open, parts_close):
+    for (name, v, f, r, mat, lev, attrs), q in zip(parts_open, parts_close):
+        put(name, v, f, r, mat, lev, q[1], **attrs)
 
 
 def foot_frame(foot):
@@ -321,123 +338,124 @@ def foot_frame(foot):
     return Matrix.Translation(heel) @ Matrix.Rotation(math.radians(yaw), 4, "Z") @ Matrix.Rotation(math.radians(pitch), 4, "X")
 
 
+ROPE_POINTS = 640
+from functools import lru_cache
+shape = lru_cache(None)(lambda name: getattr(body, name)())
+
+
+def gripping(openness):
+    """A closed glove, opened a little while it slides along the rope."""
+    v, f, r, black = body.glove()
+    if openness > 1e-4:
+        v = v + openness * (body.glove("loose", 3, curl=(50, 74, 38), thumb=(20, 18, 24))[0] - v)
+    return v, f, r, black
+
+
 def me(p):
-    """My own body, as far as the camera can see it."""
+    """My own body, as far as the camera can see it: a list of parts."""
+    from scipy.ndimage import gaussian_filter1d
+    out = []
+    add = lambda name, v, f, r, mat, lev=0, **attrs: out.append((name, v, f, r, mat, lev, attrs))
     for s, foot in p["feet"].items():
         M = np.array(foot_frame(foot)); w = lambda v: v @ M[:3, :3].T + M[:3, 3]
-        v, f, r = body.boot(); put("boot", w(v), f, r, "boot")
-        v, f, r = body.laces(); put("laces", w(v), f, r, "lace")
-        v, f, r = body.crampon(); put("crampon", w(v), f, r, "steel")
-        v, f, r = body.straps(); put("straps", w(v), f, r, "strap")
-        if s in p["knees"]:
-            ankle, top = w(np.array([0, .085, .145])), w(np.array([0, .080, .24]))
-            knee, hip = np.array(p["knees"][s]), np.array(p["hips"][s])
-            fwd = M[:3, 1]
-            shin, thigh = knee - top, hip - knee
-            if s < 0 and "lift" in p:                          # squatting: shin and thigh are too folded for one tube
-                v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, knee - (0, .03, .05)], 20), fwd, .9); put("trousers", v, f, r, "cloth", 2)
-                v, f, r = body.limb_cloth("leg", body.bezier([knee - thigh * .12, knee + thigh * .4, hip, hip + (0, -.30, -.02)], 16), (0, 0, 1), .95, knee=1); put("trousers", v, f, r, "cloth", 2)
-                continue
-            v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, top + shin * .75, knee + fwd * .02, knee + thigh * .35, hip, hip + (0, -.30, .03)], 16), fwd)
-            put("trousers", v, f, r, "cloth", 2)
+        for name, mat in (("boot", "boot"), ("laces", "lace"), ("crampon", "steel"), ("straps", "strap")):
+            v, f, r = shape(name); add(name, w(v), f, r, mat)
+        ankle, top = w(np.array([0, .085, .145])), w(np.array([0, .080, .24]))
+        knee, hip = np.array(p["knees"][s]), np.array(p["hips"][s])
+        fwd, thigh = M[:3, 1], hip - knee
+        # shin and thigh are two tubes, so that the knee can fold
+        v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, top + (knee - top) * .6, knee], 16), fwd, .92, knee=2); add("shin", v, f, r, "cloth", 2)
+        v, f, r = body.limb_cloth("leg", body.bezier([knee - thigh * .12, knee + thigh * .4, hip, hip + (0, -.30, -.02)], 16), (0, 0, 1), .95, knee=1); add("thigh", v, f, r, "cloth", 2)
     for s, (point, elbow, shoulder) in p["hands"].items():
         point, elbow, shoulder, stake, tail = (np.array(q, float) for q in (point, elbow, shoulder, motion.STAKES[s], motion.TAIL[s]))
-        v, f, r, black = body.glove()
         d = stake - point; d /= np.linalg.norm(d)
-        # the rope sags a little ahead of the hand and falls away behind it
-        hold = d + np.array([0, 0, p.get("lift", 0.0)]); hold /= np.linalg.norm(hold)      # direction of the rope inside the fist
-        if "lift" in p:                                       # under load the wrist stays straight and the rope bends over the fist
-            F = (elbow - point) / np.linalg.norm(elbow - point); hold -= F * (F @ hold); hold /= np.linalg.norm(hold)
+        hold = p["hold"][s]
         t = np.linspace(0, 1, 240)[:, None]
         front = point + hold * .055
-        ahead = front + (stake - front) * t; ahead[:, 2] -= (p.get("sag", .035) * 4 * t * (1 - t))[:, 0]
+        ahead = front + (stake - front) * t; ahead[:, 2] -= (p["sag"] * 4 * t * (1 - t))[:, 0]
+        ahead[:, 0] += p["pluck"][s] * np.sin(np.pi * t[:, 0]); ahead[:, 2] += .6 * p["pluck"][s] * np.sin(2 * np.pi * t[:, 0])
         q = np.linspace(0, 1, 200)[1:, None]
         rear = point - hold * .125
         behind = rear + (tail - rear) * (.30 * q + .70 * q ** 2)
         behind[:, 2] = tail[2] + (rear[2] - tail[2]) * np.exp(-3.2 * q[:, 0] ** .92) + .10 * q[:, 0]
         behind[:, 0] -= s * .05 * np.sin(np.pi * np.minimum(q[:, 0] * 2.5, 1))
         line = np.concatenate([behind[::-1], point - hold * .125 * np.linspace(.9, 0, 20)[:, None], ahead])
-        from scipy.ndimage import gaussian_filter1d
-        k = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]); n = int(k[-1] / .012)
-        line = np.stack([np.interp(np.linspace(0, k[-1], n), k, line[:, i]) for i in range(3)], 1)
+        k = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
+        line = np.stack([np.interp(np.linspace(0, k[-1], ROPE_POINTS), k, line[:, i]) for i in range(3)], 1)
         line = gaussian_filter1d(line, 2.5, axis=0, mode="nearest")
-        rv, rf, rr = body.pipe(line, .0056, 14); put("rope", rv, rf, rr, "rope")
+        v, f, r = body.pipe(line, .0056, 14)
+        r[:, 1] = r[:, 1] - r[:, 1].max() + 9.0                 # the braid is fixed to the stake; hands slide over it
+        add("rope", v, f, r, "rope")
+        v, f, r, black = gripping(p["open"][s])
         v, f, wrist, axis = body.seat(v, f, s, point, hold, elbow)
-        put("glove", v, f, r, "glove", 1, black=black)
-        P = body.bezier([wrist - axis * .006, wrist + axis * .07, elbow, shoulder] + ([shoulder + (-s * .05, -.30, .0)] if "lift" in p else []), 24)
-        v, f, r = body.limb_cloth("sleeve", P, (0, 0, 1)); put("sleeve", v, f, r, "cloth", 2)
+        add("glove", v, f, r, "glove", 1, black=black)
+        P = body.bezier([wrist - axis * .006, wrist + axis * .07, elbow, shoulder, shoulder + (-s * .05, -.30, .0)], 24)
+        v, f, r = body.limb_cloth("sleeve", P, (0, 0, 1)); add("sleeve", v, f, r, "cloth", 2)
+    return out
 
 
 JACKET = dict(red=(.42, .022, .012), blue=(.016, .070, .23), mustard=(.50, .20, .018))
 
 
-def teammate(p):
-    c = p["color"]
-    x, y = p["at"]
-    k = p["size"]
+def teammate(p, waves=False):
+    """Build one waiting teammate. Returns the function that places body points, for the waving arm."""
+    c, (x, y), k = p["color"], p["at"], p["size"]
     gz = float(place.ground(np.array([x]), np.array([y]))[0]) - .060             # boots sink in
     R = np.array(Matrix.Rotation(math.radians(p["turn"]), 3, "Z"))
     w = lambda v: (np.asarray(v, float) * k) @ R.T + (x, y, gz)
-    back = lambda q: ((np.asarray(q, float) - (x, y, gz)) @ R) / k
-    v, f, r = body.torso(); put("jacket", w(v), f, r, c)
-    v, f, r = body.harness(); put("harness", w(v), f, r, "strap")
-    for name, (v, f, r) in body.head_parts().items():
-        o = put(name, w(v), f, r, {"scarf": "scarf", "helmet": "helmet_" + c, "lens": "lens", "frame": "strap", "band": "strap"}[name], 1 if name == "scarf" else 0)
+    v, f, r = shape("torso"); put("jacket", w(v), f, r, c)
+    v, f, r = shape("harness"); put("harness", w(v), f, r, "strap")
+    for name, (v, f, r) in shape("head_parts").items():
+        put(name, w(v), f, r, {"scarf": "scarf", "helmet": "helmet_" + c, "lens": "lens", "frame": "strap", "band": "strap"}[name], 1 if name == "scarf" else 0)
     for s in (-1, 1):
         ankle, knee, hip = np.array([s * .13, .015, .16]), np.array([s * .125, -.045, .50]), np.array([s * .095, -.01, .92])
         v, f, r = body.limb_cloth("leg", body.bezier([ankle, ankle + (knee - ankle) * .5, knee, knee + (hip - knee) * .5, hip], 14), (0, -1, 0)); put("trousers", w(v), f, r, "cloth", 1)
-        F = Matrix.Translation((s * .13, .10, .03)) @ Matrix.Rotation(math.pi + s * .16, 4, "Z")
-        F = np.array(F)
+        F = np.array(Matrix.Translation((s * .13, .10, .03)) @ Matrix.Rotation(math.pi + s * .16, 4, "Z"))
         for name, mat in (("boot", "boot"), ("crampon", "steel"), ("straps", "strap"), ("laces", "lace")):
-            v, f, r = getattr(body, name)(); put(name, w(v @ F[:3, :3].T + F[:3, 3]), f, r, mat)
-        shoulder = np.array([s * .175, .005, 1.405])
-        # local x > 0 is this person's left side, because they face me
-        side = -s
-        if p.get("hold") and side > 0:
-            continue
-        if p.get("wave") and side > 0:
-            hand, elbow, axis = np.array([s * .43, -.12, 1.72]), np.array([s * .43, -.06, 1.44]), np.array([-s, 0., .15])
-        else:
-            hand, elbow, axis = np.array([s * .25, -.17, .87]), np.array([s * .285, .05, 1.11]), np.array([.05, -.9, .35])
-        v, f, r, black = body.glove("relaxed", 2, curl=(28, 40, 25), thumb=(12, 14, 16))
-        v, f, wrist, ax = body.seat(v, f, side, hand, axis, elbow)
-        put("glove", w(v), f, r, "glove", 1, black=black)
-        v, f, r = body.limb_cloth("sleeve", body.bezier([wrist - ax * .006, wrist + ax * .07, elbow, elbow + (shoulder - elbow) * .5, shoulder + (-s * .06, 0, 0)], 16), (0, -1, 0), 1.12, 1); put("sleeve", w(v), f, r, c, 1)
+            v, f, r = shape(name); put(name, w(v @ F[:3, :3].T + F[:3, 3]), f, r, mat)
+        if not (waves and s < 0):
+            for q in arm(w, s, c, np.array([s * .25, -.17, .87]), np.array([s * .285, .05, 1.11]), np.array([.05, -.9, .35])):
+                put(*q[:6], **q[6])
     return w
 
 
-def clasp(p, w):
-    """Their right hand and mine around each other's wrists."""
-    gz = float(place.ground(np.array([0.0]), np.array([16.0]))[0])
-    mid = motion.HOLD + (0, 0, gz)
-    mine = np.array(p["eye"]) + (.16, .12, -.30); theirs = w((-.175, .005, 1.405))
-    line = theirs - mine; line /= np.linalg.norm(line)
-    side = np.cross(line, (0, 0, 1)); side /= np.linalg.norm(side)
-    up = np.cross(side, line)
-    for who, s0, d, mat in ((1, mine, line, "cloth"), (2, theirs, -line, p["jacket"])):
-        # palm on palm, thumbs up, fingers around the back of the other hand
-        elbow = s0 + (mid - s0) * .47 + (0, 0, -.08)
-        v, f, r, black = body.glove("clasp", 3, curl=(40, 58, 34), thumb=(10, 22, 22))
-        v, f, wrist, ax = body.seat(v, f, 1, mid, up * .93 + d * .30, elbow, np.array([.012, .017, -.066]))
-        put("glove", v, f, r, "glove", 1, black=black)
-        P = body.bezier([wrist - ax * .006, wrist + ax * .06, elbow, elbow + (s0 - elbow) * .5, s0], 24)
-        v, f, r = body.limb_cloth("sleeve", P, (0, 0, 1)); put("sleeve", v, f, r, mat, 2)
+def arm(w, s, color, hand, elbow, axis):
+    """Glove and sleeve of a teammate. Local x > 0 is this person's left side, because they face me."""
+    shoulder = np.array([s * .175, .005, 1.405])
+    v, f, r, black = body.glove("relaxed", 2, curl=(28, 40, 25), thumb=(12, 14, 16))
+    v, f, wrist, ax = body.seat(v, f, -s, hand, axis, elbow)
+    v2, f2, r2 = body.limb_cloth("sleeve", body.bezier([wrist - ax * .006, wrist + ax * .07, elbow, elbow + (shoulder - elbow) * .5, shoulder + (-s * .06, 0, 0)], 16), (0, -1, 0), 1.12, 1)
+    return [("glove", w(v), f, r, "glove", 1, dict(black=black)), ("sleeve", w(v2), f2, r2, color, 1, {})]
 
 
-def crumbs(p):
-    """Broken snow falling past the slipping boot."""
-    rng = np.random.default_rng(3)
-    v0, f0 = [], []
+def waving(t):
+    """The raised right arm of the teammate who greets me."""
+    d = motion.wave(t)
+    return arm(waver, -1, motion.TEAM[motion.WAVER]["color"], np.array([-.43 - d, -.12, 1.72 - .8 * d * d]), np.array([-.43 - .15 * d, -.06, 1.44]), np.array([1, 0., .15 + 2.2 * d]))
+
+
+@lru_cache(None)
+def lumps(n):
+    """Irregular lumps of snow, radius 1."""
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=1)
     o = bpy.context.object
     v = np.array([q.co[:] for q in o.data.vertices]); f = np.array([list(q.vertices) for q in o.data.polygons]); bpy.data.objects.remove(o)
-    V, F, c = [], [], 0
-    for x, y, z, r in p["snow"](rng):
-        q = v * r * (1 + .55 * place.noise(v[:, 0] * 1.4 + x * 90, v[:, 1] * 1.4 + y * 70, v[:, 2] * 1.4)[:, None]) * rng.uniform(.6, 1.2, 3)
-        V.append(q + (x, y, z)); F.append(f + c); c += len(v)
-    V = np.concatenate(V)
-    o = mesh("crumbs", V, np.concatenate(F), (("depth", np.zeros(len(V))), ("snow", np.ones(len(V)))))
-    o.data.materials.append(bpy.data.materials["glacier"]); made.append(o)
+    rng = np.random.default_rng(4)
+    V = np.stack([v * (1 + .60 * place.fbm(v[:, 0] * 1.3 + 9 * i, v[:, 1] * 1.3, v[:, 2] * 1.3, octaves=2)[:, None]) * rng.uniform(.6, 1.2, 3) for i in range(n)])
+    return V, np.concatenate([f + i * len(v) for i in range(n)])
+
+
+def crumbs(t):
+    """Broken snow falling past the slipping boot."""
+    p, r, a = motion.crumbs(t)
+    V, F = lumps(len(p))
+    c, s = np.cos(a), np.sin(a)
+    x, y, z = V[..., 0], V[..., 1], V[..., 2]
+    y, z = y * c[:, :1] - z * s[:, :1], y * s[:, :1] + z * c[:, :1]
+    x, z = x * c[:, 1:2] + z * s[:, 1:2], -x * s[:, 1:2] + z * c[:, 1:2]
+    V = np.stack([x, y, z], -1) * r[:, None, None] + p[:, None]
+    n = V.shape[0] * V.shape[1]
+    return [("crumbs", V.reshape(-1, 3), F, V.reshape(-1, 3), "glacier", 0, dict(depth=np.zeros(n), snow=np.ones(n)))]
 
 
 def pickets():
@@ -518,13 +536,16 @@ def setup(quality):
     c = s.cycles
     c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"
     c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
-    c.use_adaptive_sampling, c.adaptive_threshold = True, .02
-    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 6, 4, 3
+    c.use_adaptive_sampling = False             # the same number of samples in every frame and place
+    c.denoising_prefilter = "FAST"
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 4, 3, 2
     c.sample_clamp_indirect = 8
-    c.samples = int(os.environ.get("SAMPLES", 32 if quality == "preview" else 128))
+    c.use_light_tree = False                    # one sun and the sky: a tree only costs time
+    c.samples = int(os.environ.get("SAMPLES", 6 if quality == "preview" else 10))
     s.render.resolution_x, s.render.resolution_y = SIZE
-    s.render.resolution_percentage = int(os.environ.get("PERCENT", 50 if quality == "preview" else 100))
+    s.render.resolution_percentage = int(os.environ.get("PERCENT", 25 if quality == "preview" else 100))
     s.render.use_persistent_data = True
+    c.debug_bvh_type = "DYNAMIC_BVH"            # keep the still parts of the scene between frames
     s.view_settings.view_transform = "Filmic"
     s.view_settings.look = "High Contrast"
     s.view_settings.exposure = EXPOSURE
@@ -537,9 +558,17 @@ def setup(quality):
     ice = glacier()
     for i, (v, q) in enumerate(place.seracs()):
         o = mesh(f"serac{i}", v, q, (("depth", np.full(len(v), 1.2)), ("snow", np.zeros(len(v))))); o.data.materials.append(ice)
-    ladder()
+    global steps, waver
+    bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
+    s.render.use_motion_blur, s.render.motion_blur_shutter = True, SHUTTER
+    s.frame_set(FRAME)
+    steps = ladder()
     materials()
     pickets()
+    for i, q in enumerate(motion.TEAM):
+        w = teammate(q, i == motion.WAVER)
+        if i == motion.WAVER:
+            waver = w
     made.clear()
     cam = link(bpy.data.objects.new("head", bpy.data.cameras.new("head")))
     cam.data.sensor_width, cam.data.lens = 36, motion.LENS
@@ -553,25 +582,39 @@ def aim(eye, yaw, pitch, roll):
     return Matrix.Translation(eye) @ Matrix.Rotation(y, 4, "Z") @ Matrix.Rotation(math.pi / 2 + p, 4, "X") @ Matrix.Rotation(r, 4, "Z")
 
 
+def pin(o, M, frame):
+    """Give an object a place at one moment."""
+    o.rotation_mode = "QUATERNION"
+    q = M.to_quaternion()
+    if o.rotation_quaternion.dot(q) < 0:
+        q.negate()
+    o.location, o.rotation_quaternion = M.to_translation(), q
+    o.keyframe_insert("location", frame=frame); o.keyframe_insert("rotation_quaternion", frame=frame)
+
+
+def ladder_place(t):
+    sag, twist = motion.ladder(t)
+    return Matrix.Translation((0, 0, motion.AXIS_Z + sag)) @ Matrix.Rotation(math.radians(twist), 4, "Y") @ Matrix.Translation((0, 0, -motion.AXIS_Z))
+
+
 def render(t, path):
     s = bpy.context.scene
-    p = motion.pose(t)
     for o in made:
-        m = o.data; bpy.data.objects.remove(o); bpy.data.meshes.remove(m)
+        m = o.data
+        for d in (m.shape_keys, ):
+            if d and d.animation_data and d.animation_data.action:
+                bpy.data.actions.remove(d.animation_data.action)
+        bpy.data.objects.remove(o); bpy.data.meshes.remove(m)
     made.clear()
-    eye, *look = motion.head(t)
-    p = dict(p)
-    if t > 10:                                          # on snow the eye rides on the ground under my feet
-        eye = np.array(eye) + (0, 0, float(place.ground(np.array([eye[0]]), np.array([eye[1]]))[0]))
-        p["eye"] = eye
-    me(p)
-    if "snow" in p:
-        crumbs(p)
-    for q in motion.team(t):
-        w = teammate(q)
-        if q.get("hold"):
-            clasp(p | {"jacket": q["color"]}, w)
-    cam.matrix_world = aim(Vector(eye), *look)
+    h = SHUTTER / 2 / FPS
+    a, b = ([*me(motion.pose(q)), *waving(q), *crumbs(q)] for q in (t - h, t + h))
+    put_moving(a, b)
+    for o in (cam, steps):
+        o.animation_data_clear()
+    for q, frame in ((t - h, FRAME - SHUTTER / 2), (t + h, FRAME + SHUTTER / 2)):
+        eye, *look = motion.head(q)
+        pin(cam, aim(Vector(eye), *look), frame); pin(steps, ladder_place(q), frame)
+    s.frame_set(FRAME)
     # render linear light, add the glow a lens gives a very bright spot, then apply the film look
     raw = path + ".exr"
     if os.environ.get("BORDER"):                # x0 y0 x1 y1 as parts of the frame, from the top left, for close looks
@@ -587,7 +630,10 @@ def render(t, path):
     import cv2
     hot = np.minimum(np.maximum(px[..., :3] - 2.5, 0), 60)
     for sigma, k in ((.004, .10), (.02, .05), (.07, .045), (.22, .035)):
-        px[..., :3] += k * cv2.GaussianBlur(hot, (0, 0), sigma * w) * (1 + 40 * sigma)
+        n = max(1, int(sigma * w / 6))            # a wide glow has no detail: blur a small copy
+        small = cv2.resize(hot, (-(-w // n), -(-h // n)), interpolation=cv2.INTER_AREA) if n > 1 else hot
+        glow = cv2.GaussianBlur(small, (0, 0), sigma * w / n)
+        px[..., :3] += k * (cv2.resize(glow, (w, h), interpolation=cv2.INTER_CUBIC) if n > 1 else glow) * (1 + 40 * sigma)
     if not os.environ.get("BORDER"):
         # veil of light from the sun, also when it stands just outside the picture
         q = cam.matrix_world.inverted().to_3x3() @ sun_direction()

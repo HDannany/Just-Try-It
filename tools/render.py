@@ -6,6 +6,9 @@
   python tools/render.py films/NAME --preview           fast draft into frames/preview/
   python tools/render.py films/NAME                     every frame into frames/final/
   python tools/render.py films/NAME --frames 60-119     only this range (last frame included)
+  python tools/render.py films/NAME --share 1/2         only every second of the open frames, for two runs side by side
+
+Every second frame is rendered first, so that a complete film at half the frame rate exists early.
 
 A film folder holds scene.py with:
   FPS, DURATION (seconds), SIZE (width, height)
@@ -46,7 +49,7 @@ def fingerprint(film):
     files = sorted([*film.glob("*.py"), *film.glob("*.c"), *(film / "sim").glob("*.npz")])
     files += sorted(p for p in (film / "assets").rglob("*") if p.is_file())
     for p in files:
-        if p.name in ("sound.py", "sources.md"):
+        if p.name in ("sound.py", "sources.md", "check.py", "measure.py"):
             continue
         h.update(p.relative_to(film).as_posix().encode() + b"\0")
         with open(p, "rb") as f:
@@ -75,6 +78,7 @@ def main():
     ap.add_argument("film")
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--frames", metavar="A-B")
+    ap.add_argument("--share", metavar="K/N", help="run K of N runs side by side")
     ap.add_argument("--fresh", action="store_true", help="delete this quality's old frames first")
     ap.add_argument("--time", action="store_true")
     ap.add_argument("--at", type=float, help="second used by --time (default: middle)")
@@ -129,7 +133,17 @@ def main():
         if not 0 <= first <= last < total:
             ap.error(f"--frames must stay inside 0-{total - 1}")
     todo = [i for i in range(first, last + 1) if not finished(folder / f"f_{i:05d}.png")]
-    print(f"{last - first + 1 - len(todo)} finished, {len(todo)} to render")
+    todo.sort(key=lambda i: (i % 2, i))
+    done = last - first + 1 - len(todo)
+    if a.share:
+        try:
+            k, n = (int(x) for x in a.share.split("/"))
+        except ValueError:
+            ap.error("--share wants K/N, for example 1/2")
+        if not 1 <= k <= n or a.fresh:
+            ap.error("--share wants K between 1 and N, and does not go with --fresh")
+        todo = [i for i in todo if i // 2 % n == k - 1]
+    print(f"{done} finished, {len(todo)} to render")
     if not todo:
         return
     scene.setup(quality)
