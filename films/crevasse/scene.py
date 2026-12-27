@@ -1,0 +1,578 @@
+"""The scene: builds the place, light and body, and asks motion.py where things are."""
+import math, os, sys
+from pathlib import Path
+import numpy as np
+import bpy
+from mathutils import Matrix, Vector, Quaternion
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import place, motion, body
+
+FPS, DURATION, SIZE = 60, motion.DURATION, (1920, 1080)
+A = place.A
+SUN_LEFT = 60.0                 # degrees the sun stands left of straight ahead; chosen for the picture, not from the calendar
+SUN_UP = 13.0                  # height above the horizon
+EXPOSURE = 0.05
+SUN, SKY = 9.0, 0.55
+
+
+def link(o):
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+
+def grid_mesh(name, P, attrs=()):
+    r, c = P.shape[:2]
+    i = np.arange(r * c, dtype=np.int32).reshape(r, c)
+    f = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4)
+    return mesh(name, P.reshape(-1, 3), f, attrs)
+
+
+def mesh(name, v, f, attrs=()):
+    m = bpy.data.meshes.new(name)
+    f = np.asarray(f, np.int32)
+    m.vertices.add(len(v)); m.vertices.foreach_set("co", np.asarray(v, np.float32).ravel())
+    m.loops.add(f.size); m.loops.foreach_set("vertex_index", f.ravel())
+    m.polygons.add(len(f)); m.polygons.foreach_set("loop_start", np.arange(0, f.size, f.shape[1], dtype=np.int32))
+    m.update(calc_edges=True)
+    for k, a in attrs:
+        a = np.asarray(a, np.float32)
+        if a.ndim == 2:
+            m.attributes.new(k, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", a.ravel())
+        else:
+            m.attributes.new(k, "FLOAT", "POINT").data.foreach_set("value", a)
+    m.shade_smooth()
+    return link(bpy.data.objects.new(name, m))
+
+
+class Mat:
+    """Small helper to write node materials as expressions."""
+
+    def __init__(self, name):
+        self.m = bpy.data.materials.new(name)
+        self.m.use_nodes = True
+        self.t = self.m.node_tree
+        self.bsdf = next(n for n in self.t.nodes if n.type == "BSDF_PRINCIPLED")
+        self.out = next(n for n in self.t.nodes if n.type == "OUTPUT_MATERIAL")
+
+    def node(self, kind, **props):
+        n = self.t.nodes.new(kind)
+        for k, v in props.items():
+            setattr(n, k, v)
+        return n
+
+    def put(self, sock, v):
+        if isinstance(v, bpy.types.NodeSocket):
+            self.t.links.new(v, sock)
+        elif v is not None:
+            if sock.type == "RGBA" and len(v) == 3:
+                v = (*v, 1)
+            sock.default_value = v
+
+    def math(self, op, a, b=None, c=None, clamp=False):
+        n = self.node("ShaderNodeMath", operation=op, use_clamp=clamp)
+        for s, v in zip(n.inputs, (a, b, c)):
+            self.put(s, v)
+        return n.outputs[0]
+
+    def step(self, v, a, b, lo=0.0, hi=1.0):
+        n = self.node("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP")
+        for s, x in zip(n.inputs, (v, a, b, lo, hi)):
+            self.put(s, x)
+        return n.outputs[0]
+
+    def mix(self, f, a, b, blend="MIX"):
+        n = self.node("ShaderNodeMix", data_type="RGBA", blend_type=blend)
+        self.put(n.inputs[0], f); self.put(n.inputs[6], a); self.put(n.inputs[7], b)
+        return n.outputs[2]
+
+    def attr(self, name):
+        return self.node("ShaderNodeAttribute", attribute_name=name).outputs["Fac"]
+
+    def coord(self, scale, kind="Object"):
+        n = self.node("ShaderNodeVectorMath", operation="MULTIPLY")
+        self.put(n.inputs[0], self.node("ShaderNodeAttribute", attribute_name="rest").outputs["Vector"] if kind == "rest"
+                 else self.node("ShaderNodeTexCoord").outputs[kind])
+        n.inputs[1].default_value = scale if hasattr(scale, "__len__") else (scale,) * 3
+        return n.outputs[0]
+
+    def image(self, path, vec, color=False, box=0.3):
+        n = self.node("ShaderNodeTexImage", projection="BOX" if box else "FLAT")
+        n.projection_blend = box or 0
+        n.image = bpy.data.images.load(str(path), check_existing=True)
+        if not color:
+            n.image.colorspace_settings.name = "Non-Color"
+        self.put(n.inputs[0], vec)
+        return n.outputs[0]
+
+    def noise(self, vec, scale, detail=4, rough=.55):
+        n = self.node("ShaderNodeTexNoise")
+        self.put(n.inputs["Vector"], vec)
+        n.inputs["Scale"].default_value, n.inputs["Detail"].default_value, n.inputs["Roughness"].default_value = scale, detail, rough
+        return n.outputs[0]
+
+    def bump(self, height, dist, strength=1.0, normal=None):
+        n = self.node("ShaderNodeBump")
+        n.inputs["Strength"].default_value, n.inputs["Distance"].default_value = strength, dist
+        self.put(n.inputs["Height"], height); self.put(n.inputs["Normal"], normal)
+        return n.outputs[0]
+
+    def set(self, **k):
+        for name, v in k.items():
+            self.put(self.bsdf.inputs[name.replace("_", " ")], v)
+        return self
+
+    def haze(self, length, color):
+        """Air between the camera and far things."""
+        d = self.node("ShaderNodeCameraData").outputs["View Distance"]
+        f = self.math("SUBTRACT", 1.0, self.math("EXPONENT", self.math("DIVIDE", d, -length)))
+        e = self.node("ShaderNodeEmission"); self.put(e.inputs[0], color)
+        lp = self.node("ShaderNodeLightPath").outputs["Is Camera Ray"]
+        s = self.node("ShaderNodeMixShader")
+        self.put(s.inputs[0], self.math("MULTIPLY", f, lp)); self.put(s.inputs[1], self.bsdf.outputs[0]); self.put(s.inputs[2], e.outputs[0])
+        self.put(self.out.inputs[0], s.outputs[0])
+        return self
+
+
+HAZE = (.50, .62, .80)
+
+
+def glacier():
+    m = Mat("glacier")
+    depth, snow = m.attr("depth"), m.attr("snow")
+    p2 = m.coord(1 / 2.0)
+    n1 = m.noise(m.coord(1.0), 1.3, 5)
+    up = m.node("ShaderNodeSeparateXYZ"); m.put(up.inputs[0], m.node("ShaderNodeNewGeometry").outputs["Normal"])
+    ledge = m.step(m.math("ADD", up.outputs[2], m.math("MULTIPLY", n1, .35)), .78, .95)
+    ice = m.math("MULTIPLY", m.math("SUBTRACT", 1.0, snow), m.math("SUBTRACT", 1.0, m.math("MULTIPLY", ledge, .55)), clamp=True)
+    white = m.mix(.35, (.87, .885, .90), m.image(A / "snow_02" / "Diffuse.jpg", p2, True))
+    band = m.noise(m.coord((.8, .8, 4.2)), .9, 9, .66)
+    col = m.image(A / "Ice003" / "Ice003_4K-JPG_Color.jpg", m.coord(1 / 2.6), True)
+    deep = m.step(m.math("ADD", depth, m.math("MULTIPLY", band, 1.0)), .9, 7.5)
+    blue = m.mix(deep, (.60, .74, .80), (.035, .115, .17))
+    blue = m.mix(m.step(band, .52, .72, 0, .32), blue, (.80, .87, .91))          # bubbly white ice
+    blue = m.mix(m.step(band, .30, .46, .40, 0), blue, (.16, .30, .36))           # clear dark layers
+    blue = m.mix(.5, blue, m.mix(1.0, blue, m.mix(.06, (1, 1, 1), col), "MULTIPLY"))
+    h = m.image(A / "snow_02" / "Displacement.jpg", p2)
+    grain = m.noise(m.coord(1.0), 260, 3, .7)
+    hi = m.noise(m.coord((3, 3, 11)), 1.6, 9, .62)
+    b = m.bump(m.mix(ice, h, hi), .040, .9)
+    b = m.bump(m.math("MULTIPLY", grain, m.math("SUBTRACT", 1.0, ice)), .0035, 1.0, b)
+    m.set(Base_Color=m.mix(ice, white, blue), Normal=b, Specular_IOR_Level=m.mix(ice, (.25,) * 3, (.5,) * 3),
+          Roughness=m.mix(ice, (.62,) * 3, (.24,) * 3))
+    return m.haze(9000, HAZE).m
+
+
+def far_ground():
+    m = Mat("far")
+    rock = m.attr("rock")
+    r = m.image(A / "rock_face_03" / "Diffuse.jpg", m.coord(1 / 70), True)
+    hs = m.node("ShaderNodeHueSaturation"); hs.inputs["Saturation"].default_value, hs.inputs["Value"].default_value = .24, .72
+    m.put(hs.inputs["Color"], r); r = hs.outputs[0]                             # the scan is warm sandstone; Baker is grey andesite
+    s = m.mix(.2, (.86, .88, .90), m.image(A / "snow_field_aerial" / "Diffuse.jpg", m.coord(1 / 80), True))
+    fine = m.noise(m.coord(1.0), .05, 8, .65)
+    mask = m.step(m.math("ADD", rock, m.math("MULTIPLY", m.math("SUBTRACT", fine, .5), 1.1)), .34, .50)
+    b = m.bump(m.image(A / "rock_face_03" / "Displacement.jpg", m.coord(1 / 70)), 6.0, .8)
+    b = m.bump(m.noise(m.coord(1.0), .025, 9, .62), 14.0, .55, b)
+    m.set(Base_Color=m.mix(mask, s, r), Roughness=.75, Normal=b, Specular_IOR_Level=.2)
+    return m.haze(16000, HAZE).m
+
+
+def metal():
+    m = Mat("aluminium")
+    v = m.coord(1.0)
+    scratch = m.noise(m.coord((40, 3, 40)), 6, 6, .7)
+    frost = m.step(m.math("ADD", m.noise(v, 45, 5), m.math("MULTIPLY", m.noise(v, 5, 3), .8)), .88, 1.02)
+    up = m.node("ShaderNodeSeparateXYZ"); m.put(up.inputs[0], m.node("ShaderNodeNewGeometry").outputs["Normal"])
+    frost = m.math("MULTIPLY", frost, m.step(up.outputs[2], .1, .6))
+    m.set(Base_Color=m.mix(frost, (.52, .53, .54), (.85, .87, .90)), Metallic=m.math("SUBTRACT", 1.0, frost),
+          Roughness=m.mix(frost, m.mix(scratch, (.26,) * 3, (.55,) * 3), (.7,) * 3), Normal=m.bump(m.math("ADD", scratch, m.math("MULTIPLY", frost, 3.0)), .0012, .6))
+    return m.m
+
+
+def tube_box(a, b, w, h, bevel=.004):
+    """A bar from a to b, w wide (x) and h high."""
+    a, b = Vector(a), Vector(b)
+    bpy.ops.mesh.primitive_cube_add(size=1)
+    o = bpy.context.object
+    L = (b - a).length
+    o.data.transform(Matrix.Diagonal((w, L, h, 1)))
+    o.matrix_world = Matrix.Translation((a + b) / 2) @ (b - a).to_track_quat("Y", "Z").to_matrix().to_4x4()
+    if bevel:
+        md = o.modifiers.new("b", "BEVEL"); md.width, md.segments = bevel, 2
+    return o
+
+
+def leather():
+    """Worn tan leather with black stretch fabric where the glove has it."""
+    m = Mat("glove")
+    black = m.attr("black")
+    p = m.coord(1 / .11, "rest")
+    grain = m.image(A / "brown_leather" / "Displacement.jpg", p)
+    c = m.image(A / "brown_leather" / "Diffuse.jpg", p, True)
+    worn = m.noise(m.coord(1.0, "rest"), 38, 5, .65)
+    tan = m.mix(m.step(worn, .38, .66), (.13, .062, .016), (.44, .225, .048))
+    tan = m.mix(.35, tan, m.mix(1.0, tan, m.mix(0.0, c, c), "OVERLAY"))
+    knit = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / .05, "rest"))
+    cloth = m.mix(m.step(worn, .45, .75), (.006, .0065, .008), (.020, .021, .025))
+    rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 210, 3, .7), m.math("MULTIPLY", worn, .6)), 1.02, 1.10)
+    b = m.bump(m.mix(black, grain, knit), .0009, .8)
+    m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), m.mix(black, tan, cloth), (.8, .83, .87)), Normal=b,
+          Roughness=m.mix(black, m.mix(worn, (.42,) * 3, (.75,) * 3), (.85,) * 3), Specular_IOR_Level=.4)
+    return m.m
+
+
+def shell(name="shell", col=(.0035, .0042, .006), size=.10):
+    """Tough woven jacket and trouser cloth."""
+    m = Mat(name)
+    weave = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / size, "rest"))
+    dust = m.noise(m.coord(1.0, "rest"), 9, 6, .65)
+    rime = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 160, 3, .7), m.math("MULTIPLY", dust, .9)), 1.17, 1.24)
+    m.set(Base_Color=m.mix(m.math("MULTIPLY", rime, .8), m.mix(m.step(dust, .4, .75), col, tuple(c * 1.9 + .003 for c in col)), (.8, .83, .87)),
+          Roughness=.72, Normal=m.bump(weave, .0006, .7), Specular_IOR_Level=.35, Sheen_Weight=.02)
+    return m.m
+
+
+def rope_mat():
+    """Pale braided climbing rope with dark flecks."""
+    m = Mat("rope")
+    s = m.node("ShaderNodeSeparateXYZ"); m.put(s.inputs[0], m.coord(1.0, "rest"))
+    a, l = m.math("DIVIDE", s.outputs[0], .0055), s.outputs[1]
+    w = lambda k: m.math("SINE", m.math("ADD", m.math("MULTIPLY", a, 8.0), m.math("MULTIPLY", l, k)))
+    u, v = w(1150.0), w(-1150.0)
+    braid = m.math("MAXIMUM", u, v)
+    slow = m.math("SINE", m.math("ADD", m.math("MULTIPLY", a, 2.0), m.math("MULTIPLY", l, 290.0)))
+    fleck = m.math("MULTIPLY", m.step(slow, .62, .8), m.step(u, -.2, .3))
+    dirt = m.noise(m.coord(1.0, "rest"), 60, 4)
+    m.set(Base_Color=m.mix(m.math("MULTIPLY", fleck, .85), m.mix(dirt, (.62, .57, .48), (.42, .38, .31)), (.03, .032, .04)), Roughness=.85,
+          Normal=m.bump(braid, .0009, .9), Specular_IOR_Level=.25)
+    return m.m
+
+
+def plain(name, col, rough=.5, metal=0.0, bump=0.0, scale=60):
+    m = Mat(name)
+    n = m.noise(m.coord(1.0, "rest"), scale, 5, .65)
+    m.set(Base_Color=m.mix(n, tuple(c * .6 for c in col), tuple(min(c * 1.35, .9) for c in col)), Metallic=metal, Roughness=m.mix(n, (rough * .7,) * 3, (min(rough * 1.3, 1),) * 3))
+    if bump:
+        m.set(Normal=m.bump(n, bump, .8))
+    return m.m
+
+
+def boot_mat():
+    """Orange and black synthetic upper, rubber rand and sole."""
+    m = Mat("boot")
+    s = m.node("ShaderNodeSeparateXYZ"); m.put(s.inputs[0], m.coord(1.0, "rest"))
+    y, z = s.outputs[1], s.outputs[2]
+    n = m.noise(m.coord(1.0, "rest"), 30, 5, .6)
+    weave = m.image(A / "Fabric086" / "Fabric086_4K-JPG_Displacement.jpg", m.coord(1 / .06, "rest"))
+    line = m.math("ADD", z, m.math("MULTIPLY", y, -.12))
+    rubber = m.step(line, .026, .029, 1, 0)
+    toe = m.math("MULTIPLY", m.step(y, .243, .246), m.step(z, .066, .070, 1, 0))
+    rubber = m.math("MAXIMUM", rubber, toe)
+    panel = m.step(m.math("ADD", m.math("MULTIPLY", y, 1.0), m.math("MULTIPLY", z, .9)), .235, .238)
+    seam = m.math("MULTIPLY", panel, m.math("SUBTRACT", 1.0, panel))
+    up = m.mix(panel, (.013, .014, .017), (.55, .115, .012))
+    col = m.mix(rubber, up, (.016, .016, .017))
+    snow = m.step(m.math("ADD", m.noise(m.coord(1.0, "rest"), 90, 4, .7), m.math("MULTIPLY", n, .7)), 1.0, 1.08)
+    h = m.math("ADD", m.mix(rubber, weave, n), m.math("ADD", m.math("MULTIPLY", rubber, 2.0), m.math("MULTIPLY", seam, -5.0)))
+    m.set(Base_Color=m.mix(m.math("MULTIPLY", snow, .85), col, (.82, .85, .89)), Roughness=m.mix(rubber, (.62,) * 3, (.75,) * 3), Normal=m.bump(h, .0014, .7), Specular_IOR_Level=.35)
+    return m.m
+
+
+MATS = {}
+
+
+def lens_mat():
+    m = Mat("lens")
+    m.set(Base_Color=(.010, .012, .018), Roughness=.06, Specular_IOR_Level=.9, Coat_Weight=1.0, Coat_Roughness=.03, Coat_Tint=(1.0, .62, .25))
+    return m.m
+
+
+def materials():
+    MATS.clear()
+    for c, rgb in JACKET.items():
+        MATS[c] = shell(c, rgb, .08)
+        MATS["helmet_" + c] = plain("helmet_" + c, dict(red=(.70, .70, .68), blue=(.60, .13, .02), mustard=(.03, .03, .035))[c], .32, 0, .0002, 30)
+    MATS.update(lens=lens_mat(), scarf=plain("scarf", (.030, .040, .060), .9, 0, .0010, 700))
+    MATS.update(glove=leather(), cloth=shell(), rope=rope_mat(), boot=boot_mat(),
+                steel=plain("steel", (.42, .43, .45), .38, 1.0, .0006, 90), strap=plain("strap", (.012, .012, .013), .7, 0, .0004, 400),
+                lace=plain("lace", (.55, .50, .40), .85, 0, .0004, 900), picket=plain("picket", (.5, .5, .52), .4, 1.0, .0005, 60))
+
+
+made = []
+
+
+def put(name, v, f, rest, mat, smooth_level=0, **attrs):
+    o = mesh(name, v, f, (("rest", rest), *attrs.items()))
+    o.data.materials.append(MATS[mat])
+    if smooth_level:
+        md = o.modifiers.new("s", "SUBSURF"); md.levels = md.render_levels = smooth_level
+    made.append(o)
+    return o
+
+
+def foot_frame(foot):
+    heel, yaw, pitch = foot
+    return Matrix.Translation(heel) @ Matrix.Rotation(math.radians(yaw), 4, "Z") @ Matrix.Rotation(math.radians(pitch), 4, "X")
+
+
+def me(p):
+    """My own body, as far as the camera can see it."""
+    for s, foot in p["feet"].items():
+        M = np.array(foot_frame(foot)); w = lambda v: v @ M[:3, :3].T + M[:3, 3]
+        v, f, r = body.boot(); put("boot", w(v), f, r, "boot")
+        v, f, r = body.laces(); put("laces", w(v), f, r, "lace")
+        v, f, r = body.crampon(); put("crampon", w(v), f, r, "steel")
+        v, f, r = body.straps(); put("straps", w(v), f, r, "strap")
+        if s in p["knees"]:
+            ankle, top = w(np.array([0, .085, .145])), w(np.array([0, .080, .24]))
+            knee, hip = np.array(p["knees"][s]), np.array(p["hips"][s])
+            fwd = M[:3, 1]
+            shin, thigh = knee - top, hip - knee
+            v, f, r = body.limb_cloth("leg", body.bezier([ankle, top, top + shin * .75, knee + fwd * .02, knee + thigh * .3, hip], 16), fwd)
+            put("trousers", v, f, r, "cloth", 2)
+    for s, (point, elbow, shoulder) in p["hands"].items():
+        point, elbow, shoulder, stake, tail = (np.array(q, float) for q in (point, elbow, shoulder, motion.STAKES[s], motion.TAIL[s]))
+        v, f, r, black = body.glove()
+        d = stake - point; d /= np.linalg.norm(d)
+        # the rope sags a little ahead of the hand and falls away behind it
+        hold = d + np.array([0, 0, p.get("lift", 0.0)]); hold /= np.linalg.norm(hold)      # direction of the rope inside the fist
+        t = np.linspace(0, 1, 240)[:, None]
+        front = point + hold * .055
+        ahead = front + (stake - front) * t; ahead[:, 2] -= (p.get("sag", .035) * 4 * t * (1 - t))[:, 0]
+        q = np.linspace(0, 1, 200)[1:, None]
+        rear = point - hold * .05
+        behind = rear + (tail - rear) * (.10 * q + .90 * q ** 2)
+        behind[:, 2] = tail[2] + (rear[2] - tail[2]) * np.exp(-5.5 * q[:, 0] ** .92) + .10 * q[:, 0]
+        behind[:, 0] -= s * .05 * np.sin(np.pi * np.minimum(q[:, 0] * 2.5, 1))
+        line = np.concatenate([behind[::-1], ahead])
+        from scipy.ndimage import gaussian_filter1d
+        k = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]); n = int(k[-1] / .012)
+        line = np.stack([np.interp(np.linspace(0, k[-1], n), k, line[:, i]) for i in range(3)], 1)
+        line = gaussian_filter1d(line, 1.5, axis=0, mode="nearest")
+        rv, rf, rr = body.pipe(line, .0056, 14); put("rope", rv, rf, rr, "rope")
+        v, f, wrist, axis = body.seat(v, f, s, point, hold, elbow)
+        put("glove", v, f, r, "glove", 1, black=black)
+        P = body.bezier([wrist - axis * .006, wrist + axis * .07, elbow, elbow + (shoulder - elbow) * .5], 24)
+        v, f, r = body.limb_cloth("sleeve", P, (0, 0, 1)); put("sleeve", v, f, r, "cloth", 2)
+
+
+JACKET = dict(red=(.42, .022, .012), blue=(.016, .070, .23), mustard=(.50, .20, .018))
+
+
+def teammate(p):
+    c = p["color"]
+    x, y = p["at"]
+    k = p["size"]
+    gz = float(place.ground(np.array([x]), np.array([y]))[0]) - .035             # boots sink in
+    R = np.array(Matrix.Rotation(math.radians(p["turn"]), 3, "Z"))
+    w = lambda v: (np.asarray(v, float) * k) @ R.T + (x, y, gz)
+    back = lambda q: ((np.asarray(q, float) - (x, y, gz)) @ R) / k
+    v, f, r = body.torso(); put("jacket", w(v), f, r, c)
+    v, f, r = body.harness(); put("harness", w(v), f, r, "strap")
+    for name, (v, f, r) in body.head_parts().items():
+        o = put(name, w(v), f, r, {"scarf": "scarf", "helmet": "helmet_" + c, "lens": "lens", "frame": "strap", "band": "strap"}[name], 1 if name == "scarf" else 0)
+    for s in (-1, 1):
+        ankle, knee, hip = np.array([s * .13, .015, .16]), np.array([s * .125, -.045, .50]), np.array([s * .095, -.01, .92])
+        v, f, r = body.limb_cloth("leg", body.bezier([ankle, ankle + (knee - ankle) * .5, knee, knee + (hip - knee) * .5, hip], 14), (0, -1, 0)); put("trousers", w(v), f, r, "cloth", 1)
+        F = Matrix.Translation((s * .13, .10, .03)) @ Matrix.Rotation(math.pi + s * .16, 4, "Z")
+        F = np.array(F)
+        for name, mat in (("boot", "boot"), ("crampon", "steel"), ("straps", "strap"), ("laces", "lace")):
+            v, f, r = getattr(body, name)(); put(name, w(v @ F[:3, :3].T + F[:3, 3]), f, r, mat)
+        shoulder = np.array([s * .175, .005, 1.405])
+        # local x > 0 is this person's left side, because they face me
+        side = -s
+        if p.get("hold") and side > 0:
+            continue
+        if p.get("wave") and side > 0:
+            hand, elbow, axis = np.array([s * .43, -.12, 1.72]), np.array([s * .43, -.06, 1.44]), np.array([-s, 0., .15])
+        else:
+            hand, elbow, axis = np.array([s * .31, -.20, .93]), np.array([s * .35, .03, 1.12]), np.array([.05, -.9, .35])
+        v, f, r, black = body.glove("relaxed", 2, curl=(28, 40, 25), thumb=(12, 14, 16))
+        v, f, wrist, ax = body.seat(v, f, side, hand, axis, elbow)
+        put("glove", w(v), f, r, "glove", 1, black=black)
+        v, f, r = body.limb_cloth("sleeve", body.bezier([wrist - ax * .006, wrist + ax * .07, elbow, elbow + (shoulder - elbow) * .5, shoulder + (-s * .03, 0, 0)], 16), (0, -1, 0), 1.12); put("sleeve", w(v), f, r, c, 1)
+    return w
+
+
+def clasp(p, w):
+    """Their right hand and mine around each other's wrists."""
+    gz = float(place.ground(np.array([0.0]), np.array([16.0]))[0])
+    mid = motion.HOLD + (0, 0, gz)
+    mine = np.array(p["eye"]) + (.24, -.05, -.32); theirs = w((-.175, .005, 1.405))
+    line = theirs - mine; line /= np.linalg.norm(line)
+    side = np.cross(line, (0, 0, 1)); side /= np.linalg.norm(side)
+    up = np.cross(side, line)
+    for who, s0, d, mat in ((1, mine, line, "cloth"), (2, theirs, -line, p["jacket"])):
+        # palm on palm, thumbs up, fingers around the back of the other hand
+        elbow = s0 + (mid - s0) * .47 + (0, 0, -.13)
+        v, f, r, black = body.glove("clasp", 3, curl=(40, 58, 34), thumb=(10, 22, 22))
+        v, f, wrist, ax = body.seat(v, f, 1, mid, up * .93 + d * .30, elbow, np.array([.012, .017, -.066]))
+        put("glove", v, f, r, "glove", 1, black=black)
+        P = body.bezier([wrist - ax * .006, wrist + ax * .06, elbow, elbow + (s0 - elbow) * .5, s0], 24)
+        v, f, r = body.limb_cloth("sleeve", P, (0, 0, 1)); put("sleeve", v, f, r, mat, 2)
+
+
+def crumbs(p):
+    """Broken snow falling past the slipping boot."""
+    rng = np.random.default_rng(3)
+    v0, f0 = [], []
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=1)
+    o = bpy.context.object
+    v = np.array([q.co[:] for q in o.data.vertices]); f = np.array([list(q.vertices) for q in o.data.polygons]); bpy.data.objects.remove(o)
+    V, F, c = [], [], 0
+    for x, y, z, r in p["snow"](rng):
+        q = v * r * (1 + .55 * place.noise(v[:, 0] * 1.4 + x * 90, v[:, 1] * 1.4 + y * 70, v[:, 2] * 1.4)[:, None]) * rng.uniform(.6, 1.2, 3)
+        V.append(q + (x, y, z)); F.append(f + c); c += len(v)
+    V = np.concatenate(V)
+    o = mesh("crumbs", V, np.concatenate(F), (("depth", np.zeros(len(V))), ("snow", np.ones(len(V)))))
+    o.data.materials.append(bpy.data.materials["glacier"]); made.append(o)
+
+
+def pickets():
+    for s, (x, y, z) in motion.STAKES.items():
+        v, f, r = body.plate((x + s * .06, y + .12, -.3), (x, y - .01, z + .10), .045, .006, (0, 1, 0)); put("picket", v, f, r, "picket")
+        a = np.linspace(0, 2 * np.pi * 3, 60)
+        v, f, r = body.pipe(np.stack([x + .030 * np.cos(a), y + .020 * np.sin(a), z - .012 + .004 * a], 1), .0056, 10); put("knot", v, f, r, "rope")
+
+
+def ladder():
+    """Two aluminium lengths, clamped where they overlap at rungs 8 and 9."""
+    parts, al = [], metal()
+    root = link(bpy.data.objects.new("ladder", None))
+    z, join = place.LADDER_Z, place.RUNG_1 + 7.5 * place.RUNG
+    for k, (y0, y1, half, dz) in enumerate(((.42, join + .42, .235, 0), (join - .42, 6.95, .200, .012))):
+        for s in (-1, 1):
+            parts.append(tube_box((s * half, y0, z + dz), (s * half, y1, z + dz), .030, .070))
+        n0 = math.ceil((y0 + .08 - place.RUNG_1) / place.RUNG)
+        for n in range(n0, 40):
+            y = place.RUNG_1 + n * place.RUNG
+            if y > y1 - .06 or (k == 1 and y < join + .42):
+                if y > y1 - .06:
+                    break
+                continue
+            parts.append(tube_box((-half, y, z + dz + .008), (half, y, z + dz + .008), .030, .024))
+    for y in (join - .22, join + .22):
+        for s in (-1, 1):
+            parts.append(tube_box((s * .2175, y - .022, z + .006), (s * .2175, y + .022, z + .006), .074, .092))
+    for o in parts:
+        o.data.materials.append(al)
+        o.parent = root
+    return root
+
+
+def light():
+    """One low warm sun. The scanned sky lights the shadows; its own sun is removed because it stands too high."""
+    s = bpy.context.scene
+    w = bpy.data.worlds.new("sky"); s.world = w; w.use_nodes = True
+    t = w.node_tree
+    bg = next(n for n in t.nodes if n.type == "BACKGROUND")
+    im = bpy.data.images.load(str(A / "sky" / "sky.exr"))
+    im.scale(2048, 1024)
+    px = np.empty(2048 * 1024 * 4, np.float32); im.pixels.foreach_get(px)
+    px = px.reshape(1024, 2048, 4)
+    col = int(px[..., :3].mean(2).max(0).argmax())
+    row = int(px[..., :3].mean(2).max(1).argmax())
+    drop = row - int((90 + SUN_UP) / 180 * 1024)
+    px[512 - 60:] = np.concatenate([px[512 - 60 + drop:], np.repeat(px[-1:], drop, 0)])
+    k = np.minimum(1, 3.0 / np.maximum(px[..., :3].max(2), 1e-6))
+    px[..., :3] *= k[..., None]
+    yy, xx = np.mgrid[:1024, :2048]
+    disc = np.hypot((xx - col) * .97, yy - (90 + SUN_UP) / 180 * 1024) * 180 / 1024
+    px[..., :3] += (np.array([900, 760, 560]) * np.clip(.45 - disc, 0, 1)[..., None] ** 2).astype(np.float32)
+    im.pixels.foreach_set(px.ravel()); im.pack()
+    env = t.nodes.new("ShaderNodeTexEnvironment"); env.image = im
+    mp = t.nodes.new("ShaderNodeMapping"); co = t.nodes.new("ShaderNodeTexCoord")
+    now = -math.radians((col + .5) / 2048 * 360 - 180)            # where Blender shows that column, from +x
+    want = math.radians(90 + SUN_LEFT)
+    mp.inputs["Rotation"].default_value[2] = now - want
+    t.links.new(co.outputs["Generated"], mp.inputs[0]); t.links.new(mp.outputs[0], env.inputs[0]); t.links.new(env.outputs[0], bg.inputs[0])
+    bg.inputs[1].default_value = SKY
+    w.cycles.sampling_method = "MANUAL"; w.cycles.sample_map_resolution = 1024
+    l = link(bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN")))
+    l.data.energy, l.data.angle, l.data.color = SUN, math.radians(.6), (1.0, .80, .58)
+    d = Vector((-math.sin(math.radians(SUN_LEFT)), math.cos(math.radians(SUN_LEFT)), math.tan(math.radians(SUN_UP))))
+    l.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+
+
+def setup(quality):
+    global cam
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    s = bpy.context.scene
+    s.render.engine = "CYCLES"
+    c = s.cycles
+    c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"
+    c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+    c.use_adaptive_sampling, c.adaptive_threshold = True, .02
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces = 6, 4, 3
+    c.sample_clamp_indirect = 8
+    c.samples = int(os.environ.get("SAMPLES", 32 if quality == "preview" else 128))
+    s.render.resolution_x, s.render.resolution_y = SIZE
+    s.render.resolution_percentage = int(os.environ.get("PERCENT", 50 if quality == "preview" else 100))
+    s.render.use_persistent_data = True
+    s.view_settings.view_transform = "Filmic"
+    s.view_settings.look = "High Contrast"
+    s.view_settings.exposure = EXPOSURE
+    s.render.image_settings.file_format = "PNG"
+    light()
+    P, depth, snow = place.sheet(.022 if quality == "preview" else .011)
+    g = grid_mesh("glacier", P, (("depth", depth.ravel()), ("snow", snow.ravel()))); g.data.materials.append(glacier())
+    M, rock = place.mountains()
+    f = grid_mesh("mountains", M, (("rock", rock.ravel()),)); f.data.materials.append(far_ground())
+    ice = glacier()
+    for i, (v, q) in enumerate(place.seracs()):
+        o = mesh(f"serac{i}", v, q, (("depth", np.full(len(v), 1.2)), ("snow", np.zeros(len(v))))); o.data.materials.append(ice)
+    ladder()
+    materials()
+    pickets()
+    made.clear()
+    cam = link(bpy.data.objects.new("head", bpy.data.cameras.new("head")))
+    cam.data.sensor_width, cam.data.lens = 36, motion.LENS
+    cam.data.clip_start, cam.data.clip_end = .02, 30000
+    s.camera = cam
+
+
+def aim(eye, yaw, pitch, roll):
+    """Yaw left, pitch up and roll in degrees; 0, 0, 0 looks along +y."""
+    y, p, r = map(math.radians, (yaw, pitch, roll))
+    return Matrix.Translation(eye) @ Matrix.Rotation(y, 4, "Z") @ Matrix.Rotation(math.pi / 2 + p, 4, "X") @ Matrix.Rotation(r, 4, "Z")
+
+
+def render(t, path):
+    s = bpy.context.scene
+    p = motion.pose(t)
+    for o in made:
+        m = o.data; bpy.data.objects.remove(o); bpy.data.meshes.remove(m)
+    made.clear()
+    eye, *look = motion.head(t)
+    p = dict(p)
+    if t > 10:                                          # on snow the eye rides on the ground under my feet
+        eye = np.array(eye) + (0, 0, float(place.ground(np.array([eye[0]]), np.array([eye[1]]))[0]))
+        p["eye"] = eye
+    me(p)
+    if "snow" in p:
+        crumbs(p)
+    for q in motion.team(t):
+        w = teammate(q)
+        if q.get("hold"):
+            clasp(p | {"jacket": q["color"]}, w)
+    cam.matrix_world = aim(Vector(eye), *look)
+    # render linear light, add the glow a lens gives a very bright spot, then apply the film look
+    raw = path + ".exr"
+    s.render.image_settings.file_format = "OPEN_EXR"
+    s.render.filepath = raw
+    bpy.ops.render.render(write_still=True)
+    im = bpy.data.images.load(raw)
+    w, h = im.size
+    px = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(px); px = px.reshape(h, w, 4)
+    import cv2
+    hot = np.minimum(np.maximum(px[..., :3] - 2.5, 0), 60)
+    for sigma, k in ((.004, .10), (.02, .05), (.07, .045), (.22, .035)):
+        px[..., :3] += k * cv2.GaussianBlur(hot, (0, 0), sigma * w) * (1 + 40 * sigma)
+    im.pixels.foreach_set(px.ravel())
+    s.render.image_settings.file_format = "PNG"
+    im.save_render(path, scene=s)
+    bpy.data.images.remove(im)
+    if not os.environ.get("RAW"):
+        os.remove(raw)

@@ -2,3 +2,6 @@
 films/*/frames/
 films/*/sim/build/
 __pycache__/
+# Downloaded by films/crevasse/assets/fetch.py
+films/crevasse/assets/*/
+films/crevasse/build/
